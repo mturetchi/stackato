@@ -27,6 +27,8 @@ export function sandbox(root, writable, command, cache, rg, live) {
     const common=git(root,'rev-parse','--path-format=absolute','--git-common-dir')
     if(common!==join(root,'.git')) args.push('--ro-bind',common,common)
   }
+  // Debian's /usr/bin/awk points outside /usr via /etc/alternatives.
+  if (existsSync('/etc/alternatives/awk')) args.push('--ro-bind', '/etc/alternatives/awk', '/etc/alternatives/awk')
   if (rg && existsSync(rg)) args.push('--ro-bind',rg,'/opt/tools/rg')
   if (cache && existsSync(cache)) args.push('--ro-bind', cache, '/packages', '--setenv', 'NUGET_PACKAGES', '/packages')
   for (const name of ['ld.so.cache', 'localtime', 'ssl/certs']) {

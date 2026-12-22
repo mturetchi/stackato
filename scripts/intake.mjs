@@ -4,6 +4,7 @@ import {join} from 'node:path'
 import {execFileSync} from 'node:child_process'
 import {readRegistry,source,git} from './core.mjs'
 import {identify,intent} from './routing.mjs'
+import {targetFor} from './review.mjs'
 import {context} from './memory.mjs'
 
 function handle({message,operation,hold,card}){
@@ -18,7 +19,11 @@ function handle({message,operation,hold,card}){
   }
   const project=projects[id]
   const routing=intent(id,project,message)
-  if(operation==='preview') return {project:id,...routing,...context({id,head:git(project.repo,'rev-parse','HEAD')})}
+  if(operation==='preview'){
+    const target=targetFor(project.repo,message)
+    if(target) return {project:id,...routing,target,notice:'Atlassian MCP loads the PR at launch. When start returns a desktop request ID, scheduling follows your reply. Acknowledge the pending lookup and use status only after receiving a Kanban card ID.'}
+    return {project:id,...routing,...context({id,head:git(project.repo,'rev-parse','HEAD')})}
+  }
   if(operation!=='start'||/\b(?:preview|dry run|do not start|nu porni|example|exemplu)\b/i.test(message))
     throw Error('Supply a direct task request.')
   const started=cli('task',id,...(hold?['--hold']:['--no-dispatch']),'--',message)

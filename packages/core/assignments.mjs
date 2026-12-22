@@ -1,0 +1,68 @@
+import { join, dirname, basename } from 'node:path'
+import { realpathSync } from 'node:fs'
+import { json, tasks, kanban, ensureGateway, readRegistry, git } from '../../scripts/core.mjs'
+import { targetFor, reviewSnapshot, requiresComparison } from '../../scripts/review.mjs'
+import { snapshot } from '../../scripts/snapshot.mjs'
+import { checkout, repository, validateCheckout } from '../../scripts/repository.mjs'
+import { createFlow, resumeState } from '../../scripts/workflows.mjs'
+import { safeText } from '../../scripts/memory.mjs'
+
+export function assign({ id, action, request, routing, head, live, write, options, uiRequest }) {
+  const { repo } = readRegistry()[id]
+  if (git(repo, 'rev-parse', 'HEAD') !== head)
+    throw Error('Project revision changed. Preview the request again.')
+  const target = targetFor(repo, request)
+  if (
+    !target &&
+    !write &&
+    requiresComparison(request) &&
+    (routing?.suggested === 'review-change' || ['review', 'review-change'].includes(action))
+  )
+    throw Error('Choose a pull request or supply its Bitbucket link before starting a PR review.')
+  if (
+    target &&
+    (write ||
+      live ||
+      options.working ||
+      options.base ||
+      !['task', 'review', 'review-change'].includes(action))
+  )
+    throw Error('Use a separate read-only PR review without local revision or implementation options.')
+  const input = target
+    ? reviewSnapshot(id, repo, target, options)
+    : live
+      ? repository(id, repo, head, options)
+      : snapshot(id, repo, { ...options, write })
+  // The local preview revision is only a launch guard. Intake must see the actual PR head.
+  const intent = target && routing ? { ...routing, head: input.head } : routing || undefined
+  const info = { ...input, action, request, cards: {}, intent, uiRequest }
+  if (!uiRequest) console.log('Workspace:', checkout(info), info.branch || '')
+  createFlow(info, options.hold)
+  return Object.keys(info.cards)[0]
+}
+
+export function assignment(id, task) {
+  const workspace = realpathSync(task.workspace_path)
+  const dir = dirname(workspace)
+  if (dirname(dir) !== join(tasks, id) || basename(workspace) !== 'repo' || workspace !== task.workspace_path)
+    throw Error('Card has no assigned Stackato copy.')
+  const info = json(join(dir, 'task.json'))
+  if (info.workspace !== workspace || info.id !== id || (info.cards && !Object.hasOwn(info.cards, task.id)))
+    throw Error('Project or card mismatch.')
+  validateCheckout(info)
+  return info
+}
+export function resume(info, task, answer) {
+  if (task.status !== 'blocked') throw Error('Only a blocked assignment can resume.')
+  if (!info.write && requiresComparison(info.request) && !info.comparison)
+    throw Error(
+      'This snapshot has no verified PR diff. Send the review request again to load it via Atlassian MCP.',
+    )
+  resumeState(info, task)
+  if (answer) kanban(info.id, 'comment', '--author', 'user', '--', task.id, safeText(answer))
+  return kanban(info.id, 'unblock', task.id)
+}
+export function dispatchBoard(id) {
+  ensureGateway()
+  return JSON.parse(kanban(id, 'dispatch', '--max', '1', '--json'))
+}

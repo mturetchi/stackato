@@ -26,6 +26,8 @@ export function agentReady(role){
     const runtime=json(join(plugin,'runtime.json'))
     const installed=yaml(join(dir,'distribution.yaml'))
     const manifest=yaml(join(agentDir(role),'distribution.yaml'))
+    if(config.model.provider==='openai-codex'&&
+       (config.auth?.adopt_external_logins!==false||config.fallback_model?.length||config.fallback_model?.model))return false
     return installed.name===manifest.name&&installed.version===manifest.version&&
       (config.model.provider!=='copilot'||(config.plugins.enabled.includes('github-copilot')&&
         existsSync(join(dir,'plugins/github-copilot/plugin.yaml'))))&&runtime.tasks===tasks&&runtime.role===role&&runtime.worker===join(source,'scripts/worker.mjs')&&
@@ -49,15 +51,36 @@ export function needsCopilotLogin(role){
   return !rows?.some(row=>row.source&&!row.source.startsWith('env:'))
 }
 
+export function credentialStatus(role) {
+  const dir=join(profiles,'stackato-'+role)
+  const cfg=yaml(join(dir,'config.yaml'))
+  const provider=cfg.model.provider
+  if(provider!=='openai-codex')return provider==='copilot'&&needsCopilotLogin(role)?'unauthenticated':'unverified'
+  if(cfg.auth?.adopt_external_logins!==false)return 'unverified'
+  for (const path of [join(dir,'auth.json'),join(profiles,'..','auth.json')]){
+    if(!existsSync(path))continue
+    const rows=json(path).credential_pool?.[provider]||[]
+    if(!rows.length)continue
+    if(rows.every(row=>row.last_error_code===429&&row.last_error_reset_at>Date.now()/1000))return 'rate-limited'
+    return rows.some(r=>r.access_token&&r.refresh_token)?'unverified':'unauthenticated'
+  }
+  return 'unauthenticated'
+}
 export function login(role){
-  if(role&&!roles.includes(role)) throw Error('Choose a Stackato role: '+roles.join(', '))
-  if(!process.stdin.isTTY) throw Error('Copilot sign-in requires an interactive terminal.')
+  if(role&&!roles.includes(role))throw Error('Choose a Stackato role: '+roles.join(', '))
+  if(!process.stdin.isTTY)throw Error('Use Settings in the Stackato desktop app or an interactive terminal.')
+  const seen=new Set()
   for(const name of role?[role]:roles){
-    if(!agentReady(name)) throw Error('Install the Stackato agent first: '+name)
-    if(!role&&!needsCopilotLogin(name)) continue
-    if(yaml(join(profiles,'stackato-'+name,'config.yaml')).model.provider!=='copilot')
-      throw Error('Use the configured provider’s Hermes sign-in flow.')
-    console.log('Signing in stackato-'+name)
-    execFileSync('hermes',['-p','stackato-'+name,'auth','add','copilot'],{stdio:'inherit'})
+    if(!agentReady(name))throw Error('Install the Stackato agent first: '+name)
+    const provider=yaml(join(profiles,'stackato-'+name,'config.yaml')).model.provider
+    const shared=provider==='openai-codex'
+    const target=shared?'default':'stackato-'+name
+    if(seen.has(target)||(!role&&credentialStatus(name)!=='unauthenticated'))continue
+    seen.add(target)
+    if(!/^[a-z][a-z0-9-]+$/.test(provider))throw Error('Invalid provider.')
+    console.log('Signing in',provider,shared?'for the shared Hermes credential pool':target)
+    const env={...process.env}
+    if(shared)Object.assign(env,{HERMES_HOME:join(profiles,'..'),HERMES_PROFILE:'default',CODEX_HOME:join(profiles,'..','no-external-login')})
+    execFileSync('hermes',['-p',target,'auth','add',provider],{stdio:'inherit',env})
   }
 }

@@ -1,5 +1,17 @@
 # Stackato 3.0.0
 
+## Atlassian MCP reviews · Unreleased
+
+Stackato now resolves Bitbucket Cloud PR links through Hermes OAuth and Atlassian MCP v2. The UI and CLI use the same verified, read-only comparison. Chat and Changes show numbered review findings, file links and suggested fixes. The desktop user can preview and confirm selected Bitbucket comments. Timestamps show when work was created, started, reviewed and completed. Older blocked requests can reopen for a fresh review. See [Bitbucket setup and limits](UI.md#review-a-bitbucket-pull-request).
+
+## Desktop workspace · Unreleased
+
+The [Linux application](UI.md) adds project-bound Hermes conversations, a live Kanban view, review and delivery evidence, Git diffs, project memory controls and shared OpenAI device sign-in. Existing CLI commands share the assignment services. Refresh the installed guard with the Stackato installer and restart idle Orchestrator sessions when upgrading. The desktop application adds a Node.js 24+ requirement and a local web build.
+
+## Codex routing · Unreleased
+
+Eight managed profiles now use OpenAI Codex. The [model policy](MODELS.md) selects a model and reasoning effort for chat, Kanban assignments, review and corrections. The installer updates managed fields while retaining unrelated Hermes settings. The previous Copilot plugin is removed from managed enablement. Existing credentials remain available for rollback.
+
 ## Native Hermes agents
 
 The eight agents now have individual distributions in [agents](../agents/). Hermes installs each distribution in a profile home and starts it by profile name. The same Orchestrator supports interactive requests and Kanban intake. The twelve [shared skills](../skills/) are packaged by role. Machine-specific plugin paths are generated locally. Credentials, sessions and task data stay outside the checkout.
@@ -10,7 +22,7 @@ The [workflow definitions](../workflows/routes.json) retain direct commands. The
 
 1. Close active sessions and record board IDs and pending tasks. Make a private, matching backup of the Hermes tree, local Stackato data, source revision, launchers and any external agent homes. Include credentials, sessions, memory, databases and SQLite sidecars. Quiesce writers before copying.
 2. Follow the [Hermes stable update procedure](https://hermesagent.com/docs/getting-started/updating). This release was tested with [Hermes v1.0.8](https://github.com/NousResearch/hermes-agent/releases/tag/v1.0.8). Verify both the installed commit and `hermes --version`.
-3. Run `node scripts/install.mjs` from the Stackato checkout. Retain its location. The launcher and plugin use the source tree at runtime. Review any local configuration overrides and verify model access for each agent. The [Copilot plugin](https://github.com/NousResearch/hermes-labs-plugins/tree/main/github-copilot) requires separate authentication. Run `stackato login` for interactive setup.
+3. Run `node scripts/install.mjs` from the Stackato checkout. Retain its location. The launcher and plugin use the source tree at runtime. Review any local configuration overrides and verify model access for each agent. Use the shared OpenAI sign-in in Settings.
 4. Run `stackato doctor`, compare card IDs, owners and statuses, and test a synthetic local chat before submitting real requests. Check the [validation record](VALIDATION.md) for the difference between workflow checks and project test suites.
 5. If migration fails, stop the affected gateway and workers. Move the failed installation and data aside together, restore the matching backup to its original paths, and restore the previous Stackato source and launchers. Check database integrity, card IDs, memory, profile homes and gateway health before releasing any pending work. Never use the old executable against partially migrated state.
 

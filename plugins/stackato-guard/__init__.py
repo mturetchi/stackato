@@ -13,7 +13,7 @@ import time
 CONFIG = json.loads(Path(__file__).with_name("runtime.json").read_text())
 TRANSITIONS = {"kanban_complete", "kanban_block", "kanban_request_review", "kanban_request_changes"}
 ALLOWED = TRANSITIONS | {"kanban_show", "kanban_comment", "kanban_heartbeat"}
-OPERATIONS = ["context", "workspace", "check", "checkpoint", "propose", "route", "progress"]
+OPERATIONS = ["context", "workspace", "check", "checkpoint", "propose", "route", "progress", "escalate", "probe"]
 
 
 def _invoke(kind, name, args):
@@ -72,6 +72,8 @@ def _invoke(kind, name, args):
 def handle(args, **_):
     try:
         name = args.get("operation")
+        if name == "probe":
+            return json.dumps({"agent": CONFIG["role"], "ok": True})
         if name not in OPERATIONS:
             raise ValueError("Unknown operation.")
         return _invoke("operation", name, args)
@@ -87,19 +89,55 @@ _turn_lock = threading.Lock()
 
 
 def remember(session_id="", turn_id="", user_message="", platform="", parent_session_id="", **_):
-    if (not session_id or not turn_id or parent_session_id or platform not in ("cli", "local")
+    if (not session_id or not turn_id or parent_session_id or platform not in ("cli", "local", "desktop")
             or not isinstance(user_message, str) or not user_message.strip()):
         return
     with _turn_lock:
         if len(_turns) >= 64:
             _turns.pop(next(iter(_turns)))
         if _turns.get(session_id, {}).get("id") != turn_id:
-            _turns[session_id] = dict(id=turn_id, message=user_message, key=secrets.token_hex(16),
+            _turns[session_id] = dict(id=turn_id, platform=platform, message=user_message, key=secrets.token_hex(16),
                                       lock=threading.Lock(), expires=time.monotonic()+1800)
+
+
+def ui_scope(session_id, turn, operation):
+    # The server owns the session binding and explicit confirmation. The agent
+    # can request intake, but cannot start a worktree or approve a delivery.
+    database = Path(CONFIG["tasks"]).parent / "ui" / "workspace.db"
+    if not database.is_file():
+        if turn["platform"] == "desktop":
+            raise ValueError("Open a project in Stackato first.")
+        return None
+    from contextlib import closing
+    with closing(sqlite3.connect(database.as_uri()+"?mode=rw", uri=True)) as db:
+        project = db.execute("SELECT project FROM conversations WHERE session=?", (session_id,)).fetchone()
+        if not project:
+            if turn["platform"] == "desktop":
+                raise ValueError("Unregistered desktop session.")
+            return None
+        row = db.execute("SELECT id,mode,stage FROM requests WHERE conversation="
+                         "(SELECT id FROM conversations WHERE session=?) AND wire=? AND active=1",
+                         (session_id, turn["message"])).fetchone()
+        if not row:
+            raise ValueError("No matching active UI request.")
+        if operation == "start":
+            if row[1] == "chat":
+                raise ValueError("Chat only. No task requested.")
+            db.execute("UPDATE requests SET requested=1 WHERE id=? AND active=1", (row[0],))
+            db.commit()
+            return {"project": project[0], "status": row[2], "request": row[0],
+                    "notice": "Stackato handles confirmation and scheduling. Check the activity panel for live status."}
+        if operation == "projects":
+            return {"count": 1, "projects": [project[0]]}
+        if not turn["message"].startswith(project[0]+": "):
+            raise ValueError("Project binding mismatch.")
+        return None
 
 
 def orchestrate(args, session_id="", **_):
     try:
+        if args.get("operation") == "probe":
+            return json.dumps({"agent": CONFIG["role"], "ok": True})
         turn = _turns.get(session_id)
         if (not turn or args.get("_turn") != turn["key"] or time.monotonic() > turn["expires"]
                 or os.getenv("HERMES_KANBAN_TASK") or CONFIG["role"] != "orchestrator"):
@@ -108,6 +146,9 @@ def orchestrate(args, session_id="", **_):
             operation = args["operation"]
             if operation == "start" and "receipt" in turn:
                 return turn["receipt"]
+            scoped = ui_scope(session_id, turn, operation)
+            if scoped is not None:
+                return json.dumps(scoped)
             data = dict(operation=operation, message=turn["message"], hold=args.get("hold") is True,
                         card=args.get("card"))
             result = subprocess.run([CONFIG["node"], Path(CONFIG["worker"]).with_name("intake.mjs")],
@@ -124,6 +165,8 @@ def orchestrate(args, session_id="", **_):
 
 def before(tool_name="", args=None, session_id="", turn_id="", **_):
     try:
+        if tool_name == "stackato_orchestrate" and args == {"operation": "probe"}:
+            return
         if tool_name == "stackato_orchestrate":
             turn = _turns.get(session_id)
             if not turn or turn["id"] != turn_id or set(args or {}) - {"operation", "card", "hold"}:
@@ -161,7 +204,7 @@ def register(ctx):
                                  "Start queues one intake. Use hold only to pause it. Status requires a card ID.",
                   "parameters": {"type": "object", "additionalProperties": False,
                                  "properties": {"_turn": {"type": "string", "description": "Internal. Always omit."},
-                                                "operation": {"type": "string", "enum": ["projects", "preview", "start", "status"]},
+                                                "operation": {"type": "string", "enum": ["projects", "preview", "start", "status", "probe"]},
                                                 "card": {"type": "string"}, "hold": {"type": "boolean"}},
                                  "required": ["operation"]}}
         ctx.register_tool(name="stackato_orchestrate", toolset="stackato", schema=schema, handler=orchestrate)

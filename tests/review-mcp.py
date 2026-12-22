@@ -1,0 +1,90 @@
+"""Exercise the fixed MCP operation without a network or credentials."""
+import asyncio
+from contextlib import redirect_stdout
+from io import StringIO
+import json
+import hashlib
+import runpy
+from pathlib import Path
+from types import SimpleNamespace
+
+adapter = runpy.run_path(str(Path(__file__).resolve().parents[1]/'packages/hermes-client/atlassian.py'))
+target = dict(workspaceId="team", repoId="example", prId=5)
+comment = dict(body="Example", anchor={"path":"file.txt","line":5},
+               sha256=hashlib.sha256(b"fixture").hexdigest())
+
+
+class Session:
+    def __init__(self):
+        self.writes=[]
+
+    async def initialize(self):
+        pass
+
+    async def list_tools(self):
+        return SimpleNamespace(tools=[SimpleNamespace(name=n) for n in ["discover","executeRead","executeWrite"]])
+
+    async def call_tool(self, name, args):
+        if name=="discover":
+            value={"results":[{"name":adapter[k],"executeTool":"executeRead" if k!="COMMENT" else "executeWrite"}
+                              for k in ("PR","DIFF","COMMENT","PULL_REQUESTS")]}
+        elif name=="executeRead" and args["name"]==adapter["PULL_REQUESTS"]:
+            assert args["inputs"]==dict(workspaceId="team",repoId="example",state="OPEN",page=2,pagelen=25)
+            assert "values.created_on" in args["responseFields"]
+            value={"values":[{"id":5}]}
+        elif name=="executeRead":
+            assert args["inputs"]==target
+            if args["name"]==adapter["PR"]:
+                value={"id":5,"state":"OPEN","source":{"branch":{"name":"feature"}},"destination":{"branch":{"name":"main"}},
+                       "links":{"html":{"href":"https://bitbucket.org/team/example/pull-requests/5"}}}
+            else:
+                assert args["name"]==adapter["DIFF"]
+                value={"diff":"fixture"}
+        else:
+            assert name=="executeWrite" and args["name"]=="addBitbucketRepoPullRequestComment"
+            self.writes.append(args["inputs"])
+            value={"id":44}
+        return SimpleNamespace(structured_content={"data":value})
+
+
+async def test():
+    url="https://auth.atlassian.com/authorize?fixture=1"
+    with redirect_stdout(StringIO()) as output:
+        await adapter["authorize_in_tab"](url)
+    assert json.loads(output.getvalue())=={"authorize":url}
+    for bad in ("https://auth.atlassian.com.example.invalid/", "http://auth.atlassian.com/", "javascript:alert(1)"):
+        try:
+            await adapter["authorize_in_tab"](bad)
+            raise AssertionError("Untrusted sign-in target accepted")
+        except adapter["Unavailable"]:
+            pass
+    assert "Sign-in expired" in adapter["error"](RuntimeError("OAuth callback timed out — fixture"))
+    assert "private details" not in adapter["error"](RuntimeError("OAuth authorization failed: private details"))
+    run=adapter["run"]
+    session=Session()
+    listing=dict(workspaceId="team",repoId="example",page=2)
+    assert (await run(session,None,listing=listing))["values"]==[{"id":5}]
+    assert (await run(session,None,verify=listing))["state"]=="connected"
+    class Denied(Session):
+        async def call_tool(self, name, args):
+            if args.get("name")==adapter["PULL_REQUESTS"]:
+                return SimpleNamespace(is_error=True,content=[SimpleNamespace(type="text",text='{"statusCode":404,"message":"private details"}')])
+            return await super().call_tool(name,args)
+    try:
+        await run(Denied(),None,verify=listing)
+        raise AssertionError("Missing access must block the account switch")
+    except adapter["Unavailable"] as error:
+        assert "Signed in" in str(error) and "404" in str(error) and "team/example" in str(error)
+        assert "private details" not in str(error)
+    assert not session.writes
+    assert (await run(session,None))["comments"]
+    assert (await run(session,target))["id"]==5
+    assert (await run(session,target,{**comment,"sha256":"moved"}))["rejected"]
+    assert not session.writes
+    assert (await run(session,target,comment))["commentId"]==44
+    assert session.writes==[{**target,"content":"Example","inlinePath":"file.txt","inlineToLine":5}]
+    await run(session,target,{**comment,"anchor":None})
+    assert session.writes[-1]=={**target,"content":"Example"}
+
+
+asyncio.run(test())
