@@ -1,0 +1,262 @@
+import { reportFor } from './reports.mjs'
+import { targetFor, requiresComparison } from '../../scripts/review.mjs'
+import { history } from './telemetry.mjs'
+import { join, dirname } from 'node:path'
+import { homedir } from 'node:os'
+import { existsSync, readFileSync, realpathSync, lstatSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+import { execFileSync } from 'node:child_process'
+import { board, readRegistry, roles, profiles, git, read, json } from '../../scripts/core.mjs'
+import { effective } from '../../scripts/models.mjs'
+import { agentSkills, agentReady, yaml } from '../../scripts/agents.mjs'
+import { refresh, flows } from '../../scripts/workflows.mjs'
+import { intent, mentioned } from '../../scripts/routing.mjs'
+import { checkout } from '../../scripts/repository.mjs'
+import { gate, required } from '../../scripts/verification.mjs'
+import { assignment, assign, resume, dispatchBoard } from './assignments.mjs'
+
+export function project(id) {
+  const all = readRegistry()
+  if (!Object.hasOwn(all, id)) throw Error('Unknown project.')
+  return all[id]
+}
+const boardFile = (id) => join(homedir(), '.hermes/kanban/boards', board(id), 'kanban.db')
+const names = {
+  'feed-monitor': 'FXFeedMonitor',
+  myidhub: 'MyIDHub',
+  'vivai-chat': 'Vivai Chat',
+  'vivai-va': 'Vivai VA',
+}
+export function projects() {
+  return Object.entries(readRegistry()).map(([id, { repo, brief }]) => {
+    const data = { id, name: names[id] || id, brief, board: existsSync(boardFile(id)) }
+    try {
+      return {
+        ...data,
+        available: true,
+        branch: git(repo, 'branch', '--show-current') || 'Detached',
+        head: git(repo, 'rev-parse', 'HEAD'),
+      }
+    } catch {
+      return { ...data, available: false, branch: 'Unavailable', head: '' }
+    }
+  })
+}
+export function agents() {
+  return roles.map((role) => {
+    const dir = join(profiles, 'stackato-' + role)
+    try {
+      const config = yaml(join(dir, 'config.yaml'))
+      return {
+        role,
+        ...effective(role, config),
+        shared:
+          config.auth?.adopt_external_logins === false &&
+          (!existsSync(join(dir, 'auth.json')) ||
+            !json(join(dir, 'auth.json')).credential_pool?.['openai-codex']?.length),
+        identity: read(join(dir, 'SOUL.md')).split('\n\n')[1],
+        skills: agentSkills(role),
+        ready: agentReady(role),
+        auth: false,
+        status: 'unverified',
+      }
+    } catch {
+      return { role, ready: false, model: 'Unavailable', provider: '', auth: false, skills: [], identity: '' }
+    }
+  })
+}
+export function plan(id, text) {
+  const p = project(id)
+  if (mentioned(readRegistry(), text).some((key) => key !== id))
+    throw Error('Select the matching project. Each conversation belongs to one repository.')
+  const routing = intent(id, p, text)
+  const target = targetFor(p.repo, text)
+  if (target && routing.write) throw Error('Review the PR first. Request implementation separately.')
+
+  return {
+    ...routing,
+    ...(target ? { target } : {}),
+    head: git(p.repo, 'rev-parse', 'HEAD'),
+    roles: ['orchestrator', ...flows[routing.suggested], ...(routing.write ? ['reviewer'] : [])],
+  }
+}
+export function launch({ id, text, request, preview }) {
+  const routing = plan(id, text)
+  if (JSON.stringify(routing) !== JSON.stringify(preview))
+    throw Error('The revision or permissions changed. Send a fresh request.')
+  const card = assign({
+    id,
+    action: 'task',
+    request: text,
+    routing,
+    head: preview.head,
+    write: routing.write,
+    live: routing.write,
+    options: { push: routing.push, nuget: true },
+    uiRequest: request,
+  })
+  try {
+    dispatchBoard(id)
+  } catch {
+    return { card, warning: 'Queued. Verify gateway availability.' }
+  }
+  return { card }
+}
+function rows(id) {
+  project(id)
+  if (!existsSync(boardFile(id))) return []
+  const db = new DatabaseSync(boardFile(id), { readOnly: true })
+  try {
+    return db
+      .prepare(
+        `select id, title, assignee,status,model_override,provider_override,reasoning_effort, created_at, started_at, completed_at, created_by, workspace_path,body,
+      (select ended_at from task_runs where task_id=t.id order by id desc limit 1) as ended,
+      (select created_at from task_comments where task_id=t.id order by id desc limit 1) as comment_at,
+      last_failure_error as failure, coalesce((select summary from task_runs where task_id=t.id and summary is not null order by id desc limit 1),result) as result,
+      (select body from task_comments where task_id=t.id order by id desc limit 1) as comment
+      from tasks t where created_by='stackato' order by created_at desc,rowid desc`,
+      )
+      .all()
+  } finally {
+    db.close()
+  }
+}
+function summarize(id, list) {
+  const roots = new Map()
+  for (const r of list) roots.set(r.workspace_path, id + '~' + r.id)
+  return list.map((r) => ({
+    project: id,
+    id: id + '~' + r.id,
+    root: roots.get(r.workspace_path),
+    card: r.id,
+    title: r.title,
+    role: r.assignee?.replace(/^stackato-/, ''),
+    status: r.status,
+    created: r.created_at * 1000,
+    started: r.started_at ? r.started_at * 1000 : undefined,
+    ended: r.completed_at || r.ended ? (r.completed_at || r.ended) * 1000 : undefined,
+    commentAt: r.comment_at ? r.comment_at * 1000 : undefined,
+    result: r.result,
+    comment: r.comment,
+    failure: r.failure,
+    model: r.model_override,
+    provider: r.provider_override,
+    effort: r.reasoning_effort,
+  }))
+}
+export const cards = (id) => summarize(id, rows(id))
+function locate(key) {
+  const [id, card, extra] = key.split('~')
+  if (extra !== undefined || !/^t_[\w-]+$/.test(card)) throw Error('Invalid assignment.')
+  const list = rows(id)
+  const task = list.find((r) => r.id === card)
+  if (!task) throw Error('Unknown assignment.')
+  const info = assignment(id, task)
+  const group = summarize(
+    id,
+    list.filter((r) => r.workspace_path === task.workspace_path),
+  ).reverse()
+  return { task, info, group }
+}
+export function resumeCard({ key, text, allowWrite, push }) {
+  const { info, task } = locate(key)
+  if (!roles.includes(task.assignee.replace(/^stackato-/, ''))) throw Error('Unknown agent.')
+  if (!!info.write !== allowWrite || !!info.push !== push)
+    throw Error('Confirm the existing assignment permissions before resuming.')
+  resume(info, task, text)
+  try {
+    dispatchBoard(info.id)
+  } catch {
+    return { warning: 'Unblocked. Verify gateway availability.' }
+  }
+  return { ok: true }
+}
+function changed(info) {
+  const repo = checkout(info)
+  const base = info.checkout ? [info.head] : []
+  const tracked = git(
+    repo,
+    'diff',
+    '--no-ext-diff',
+    '--no-textconv',
+    '--name-only',
+    '--no-renames',
+    '-z',
+    ...base,
+    '--',
+  )
+  const fresh = git(repo, 'ls-files', '--others', '--exclude-standard', '-z')
+  return Array.from(new Set([...tracked.split('\0'), ...fresh.split('\0')].filter(Boolean)))
+}
+export function details(key) {
+  const { group, info } = locate(key)
+  const path = join(dirname(info.workspace), 'state.json')
+  const previous = existsSync(path) ? json(path) : null
+  const state = previous ? refresh(info, false) : {}
+  let approval = state.approval
+  if (approval) {
+    try {
+      gate(info, state, approval)
+    } catch {
+      approval = null
+    }
+    if (!group.some((c) => c.card === approval?.card && c.status === 'done')) approval = null
+  }
+  const stale = !!previous && previous.fingerprint !== state.fingerprint
+  const commits = info.checkout
+    ? git(checkout(info), 'log', '-30', '--format=%h %s', info.head + '..HEAD', '--')
+        .split('\n')
+        .filter(Boolean)
+    : []
+  return {
+    cards: group,
+    review: reportFor(info, state, group, boardFile(info.id)),
+    models: history(boardFile(info.id), info, state.checkpoints),
+    workflow: info.workflow || info.action || 'review',
+    branch: info.branch,
+    mode: info.mode || 'snapshot',
+    head: info.head,
+    comparison: info.comparison,
+    needsComparison: !info.write && requiresComparison(info.request) && !info.comparison,
+    write: info.write,
+    push: !!info.push,
+    corrections: state.corrections || 0,
+    required: required(info.id),
+    stale,
+    results: state.results || {},
+    approval,
+    delivery: state.delivery,
+    checkpoints: state.checkpoints || [],
+    files: changed(info),
+    commits,
+  }
+}
+export function diff(key, file) {
+  const { info } = locate(key)
+  const root = checkout(info)
+  if (
+    !changed(info).includes(file) ||
+    file.split('/').includes('..') ||
+    /(^|\/)(\.env.*|credentials\.json|auth\.json|[^/]+\.(?:pem|key|pfx))$/i.test(file)
+  )
+    throw Error('File unavailable for preview.')
+  const path = join(root, file)
+  const limit = 1024 * 1024
+  let original = Buffer.alloc(0),
+    modified = Buffer.alloc(0)
+  const ref = (info.checkout ? info.head : '') + ':' + file
+  const args = { cwd: root, maxBuffer: limit, stdio: 'pipe' }
+  if (
+    info.checkout
+      ? git(root, 'ls-tree', info.head, '--', ':(literal)' + file)
+      : git(root, 'ls-files', '--', ':(literal)' + file)
+  )
+    original = execFileSync('git', ['show', ref], args)
+  if (existsSync(path)) {
+    if (realpathSync(path) !== path || !lstatSync(path).isFile() || lstatSync(path).size > limit)
+      throw Error('Only small regular files can be shown.')
+    modified = readFileSync(path)
+  }
+  if (original.includes(0) || modified.includes(0)) throw Error('Binary preview unavailable.')
+  return { file, original: original.toString(), modified: modified.toString() }
+}

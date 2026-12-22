@@ -1,0 +1,380 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+// Keep the HTTP tests independent of the operator's profiles, boards and repositories.
+const home = mkdtempSync(join(tmpdir(), 'stackato-ui-home-'))
+process.env.HOME = home
+test.after(() => rmSync(home, { recursive: true, force: true }))
+const { app } = await import('../apps/server/index.ts')
+const { Workspace } = await import('../apps/server/service.ts')
+const { ticket } = await import('../scripts/ui.mjs')
+const { roles, readRegistry, source, mkdir, save, registry, home: root } = await import('../scripts/core.mjs')
+mkdir(root)
+save(
+  registry,
+  Object.fromEntries(
+    ['feed-monitor', 'fxmaniacs', 'myidhub', 'vivai-chat', 'vivai-va', 'hermes-style'].map((id) => [
+      id,
+      { repo: source },
+    ]),
+  ),
+)
+
+const headers = { host: '127.0.0.1:41768', origin: 'http://127.0.0.1:41768' }
+async function fixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'stackato-ui-'))
+  const ws = new Workspace(dir)
+  const server = app(ws)
+  const launched = []
+  const histories = {}
+  ws.agents = async () => roles.map((role) => ({ role, ready: true, auth: true }))
+  ws.run = async (job, data) => {
+    assert.equal(job, 'launch')
+    launched.push(data)
+    return { card: 't_demo' }
+  }
+  ws.gateway = async (data, role, event) => {
+    assert.equal(role || 'orchestrator', 'orchestrator')
+    if (data.action === 'create') {
+      histories[data.id] ??= []
+      return { session: data.id }
+    }
+    if (data.action === 'history') return { messages: histories[data.session] }
+    assert.equal(data.action, 'submit')
+    histories[data.session].push({ role: 'user', text: data.text })
+    event({ kind: 'delta', text: 'Hello' })
+    histories[data.session].push({ role: 'assistant', text: 'Hello' })
+    return { outcome: 'completed' }
+  }
+  const link = ticket().split('#')[1]
+  const first = await server.inject({
+    method: 'POST',
+    url: '/api/session',
+    headers,
+    payload: { ticket: link },
+  })
+  assert.equal(first.statusCode, 200)
+  const cookie = 'stackato=' + first.cookies[0].value
+  const call = async (path, payload, code = 200, override = {}) => {
+    const r = await server.inject({
+      url: '/api/' + path,
+      method: payload ? 'POST' : 'GET',
+      headers: { ...headers, cookie, ...override },
+      payload,
+    })
+    assert.equal(r.statusCode, code, r.body)
+    return r.json()
+  }
+  t.after(async () => {
+    await server.close()
+    ws.db.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  return { ws, server, call, link, launched }
+}
+test('UI protects loopback, one-use authentication, origins and fixed actions', async (t) => {
+  const { call, link } = await fixture(t)
+  await call('session', { ticket: link }, 401)
+  await call('projects', null, 401, { cookie: 'none' })
+  await call('projects', null, 403, { host: 'outsider.test' })
+  await call('preferences', { theme: 'light' }, 403, { origin: 'https://example.com' })
+  await call('agents/developer/model', { model: 'hello; echo bad' }, 400)
+  await call('conversations', { id: randomUUID(), project: '../../foo' }, 400)
+  await call('tasks/t_fake/resume', { text: 'go' }, 400)
+  await call('projects/feed-monitor/preview', { text: 'Please update myidhub' }, 400)
+})
+test('UI bilingual project conversations persist, deduplicate requests and enforce separate push consent', async (t) => {
+  const { call, launched, ws } = await fixture(t)
+  const ids = Object.keys(readRegistry())
+  assert.ok(ids.length >= 6)
+  for (const project of ids.slice(0, 6)) {
+    const id = randomUUID()
+    const path = 'conversations/' + id
+    await call('conversations', { id, project })
+    await call('conversations', { id, project: ids.find((n) => n !== project) }, 400)
+    const readonly = { id: randomUUID(), text: 'Investigate the test fixture', mode: 'auto' }
+    await Promise.all([call(path + '/messages', readonly), call(path + '/messages', readonly)])
+    await call(path + '/messages', { ...readonly, text: 'New instruction' }, 400)
+    const input = {
+      id: randomUUID(),
+      text: 'Verifică de ce alertele întârzie, găsește cauza, implementează fixul și fă push după review.',
+      mode: 'auto',
+    }
+    await call(path + '/messages', input)
+    const thread = await call(path)
+    assert.equal(thread.messages.length, 4)
+    assert.equal(thread.messages[2].text, input.text)
+    assert.equal(thread.requests[1].stage, 'confirm')
+    const confirm = 'tasks/' + input.id + '/confirm'
+    await call(confirm, { allow: true }, 400)
+    await call(confirm, { allow: true, push: true, branch: 'main' }, 400)
+    await Promise.all([
+      call(confirm, { allow: true, push: true }),
+      call(confirm, { allow: true, push: true }),
+    ])
+    const plain = { id: randomUUID(), text: 'Fix this and push', mode: 'chat' }
+    await call(path + '/messages', plain)
+    assert.equal((await call(path)).requests[2].stage, 'chat')
+    assert.equal(ws.conversation(id).project, project)
+  }
+  assert.equal(launched.length, 12)
+  assert.equal(launched.filter((l) => l.preview.push).length, 6)
+})
+test('decline, setup, and blocked retry never bypass user authorization', async (t) => {
+  const { ws, call, launched } = await fixture(t)
+  const id = randomUUID(),
+    body = { id: randomUUID(), text: 'Repair the broken assertion' }
+  await call('conversations', { id, project: 'feed-monitor' })
+  await call('conversations/' + id + '/messages', body)
+  await call('tasks/' + body.id + '/retry', {})
+  await call('tasks/' + body.id + '/confirm', { allow: false })
+  await call('tasks/' + body.id + '/confirm', { allow: true })
+  assert.equal(launched.length, 0)
+  ws.agents = async () => [{ role: 'orchestrator', ready: true, auth: true }]
+  const task = { id: randomUUID(), text: 'Investigate the issue' }
+  await call('conversations/' + id + '/messages', task)
+  await call('tasks/' + task.id + '/retry', {})
+  assert.equal((await call('conversations/' + id)).requests[1].stage, 'setup')
+  assert.equal(launched.length, 0)
+})
+
+test('Shared Codex APIs require a live catalog, pin models and pause at quota', async (t) => {
+  const { ws, call, launched } = await fixture(t)
+  const { profiles } = await import('../scripts/core.mjs')
+  const { settingsFile, definition } = await import('../scripts/models.mjs')
+  const { yaml } = await import('../scripts/agents.mjs')
+  mkdir(join(profiles, 'stackato-developer'))
+  save(settingsFile('developer'), yaml(join(source, 'agents/developer/config.yaml')))
+  const agents = roles.map((role) => ({ role, ready: true, adaptive: true, ...definition(role) }))
+  ws.agents = Workspace.prototype.agents.bind(ws)
+  ws.run = async (job) => {
+    assert.equal(job, 'agents')
+    return agents
+  }
+  let status = 'unverified'
+  ws.gateway = async (data, role, emit) => {
+    if (data.action === 'provider')
+      return {
+        status,
+        provider: 'openai-codex',
+        inherited: true,
+        models: status === 'authenticated' ? ['gpt-6.3-astra', 'gpt-6.2-sol'] : [],
+        windows: [],
+        checked: Date.now(),
+      }
+    if (data.action === 'create') return { session: randomUUID() }
+    if (data.action === 'submit') {
+      emit({ kind: 'activity', tool: 'stackato_task', operation: 'probe' })
+      return { outcome: 'completed', text: 'STACKATO_OK developer' }
+    }
+    throw Error('unexpected operation')
+  }
+  const base = 'providers/openai-codex'
+  assert.equal((await call('providers'))[0].status, 'unverified')
+  assert.equal((await call('agents/developer/model')).auth, false)
+  const update = { model: 'gpt-6.2-sol', effort: 'high', adaptive: false }
+  await call('agents/developer/model', update, 400)
+  status = 'authenticated'
+  await call(base + '/refresh', {})
+  assert.equal((await call(base + '/models')).models.length, 2)
+  assert.deepEqual((await call(base + '/usage')).windows, [])
+  await call('agents/developer/model', { ...update, model: 'gpt-unknown' }, 400)
+  assert.equal((await call('agents/developer/model', update)).adaptive, false)
+  assert.equal((await call('agents/developer/model', { restore: true })).model, 'gpt-6.3-astra')
+  await call('agents/developer/test', {})
+  assert.ok((await call('agents/developer/model')).verified)
+  status = 'rate-limited'
+  await call(base + '/refresh', {})
+  assert.equal((await call('agents/developer/model')).status, 'rate-limited')
+  await call('agents/developer/test', {}, 400)
+  assert.equal(launched.length, 0)
+})
+
+test('A quota pause preserves the reviewed push request and only manual retry can launch it', async (t) => {
+  const { call, ws, launched } = await fixture(t)
+  const id = randomUUID()
+  const request = { id: randomUUID(), mode: 'task', text: 'Fix the issue and push after review.' }
+  await call('conversations', { id, project: 'feed-monitor' })
+  await call('conversations/' + id + '/messages', request)
+  const staff = await ws.agents()
+  ws.agents = async () => staff.map((a) => ({ ...a, status: 'rate-limited', auth: false }))
+  const task = 'tasks/' + request.id
+  await call(task + '/confirm', { allow: true, push: true })
+  const paused = (await call('conversations/' + id)).requests[0]
+  assert.equal(paused.stage, 'setup')
+  assert.match(paused.error, /Quota exhausted/)
+  assert.equal(launched.length, 0)
+  ws.agents = async () => staff
+  ws.recover()
+  assert.equal(launched.length, 0)
+  await Promise.all([call(task + '/retry', {}), call(task + '/retry', {})])
+  assert.equal(launched.length, 1)
+  assert.equal(launched[0].preview.push, true)
+  assert.equal(launched[0].text, request.text)
+})
+
+test('Comment API requires explicit confirmation and accepts only a server-generated finding ID', async (t) => {
+  const { ws, call } = await fixture(t)
+  const path = 'tasks/hermes-style~t_one/comments'
+  const finding = 'a'.repeat(64)
+  let calls = 0
+  ws.run = async (job, input) => {
+    calls++
+    assert.equal(job, 'comment')
+    assert.deepEqual(input, { key: 'hermes-style~t_one', finding })
+    return { commentId: 7 }
+  }
+  await call(path, { finding }, 400)
+  await call(path, { confirm: false, finding }, 400)
+  await call(path, { confirm: true, finding, content: 'arbitrary comment' }, 400)
+  await call(path, { confirm: true, finding, prId: 12 }, 400)
+  await call(path, { confirm: true, finding }, 403, { origin: 'https://example.org' })
+  assert.equal(calls, 0)
+  assert.equal((await call(path, { confirm: true, finding })).commentId, 7)
+  assert.equal(calls, 1)
+})
+
+test('Pull request discovery is authenticated, paginated and scoped to one registered project', async (t) => {
+  const { ws, call } = await fixture(t)
+  const jobs = []
+  ws.run = async (job, data) => {
+    jobs.push([job, data])
+    return { items: [], nextPage: null }
+  }
+  const url = 'projects/vivai-va/pull-requests'
+  await call(url, null, 401, { cookie: '' })
+  await call(url + '?page=0', null, 400)
+  await call(url + '?repoId=other', null, 400)
+  await call('projects/unknown/pull-requests', null, 400)
+  await call('integrations/atlassian/login', { project: 'unknown' }, 400)
+  await call('integrations/atlassian/login', { repoId: 'other' }, 400)
+  await call(url)
+  await call(url + '?page=2')
+  assert.deepEqual(jobs, [
+    ['pullRequests', { id: 'vivai-va', page: 1 }],
+    ['pullRequests', { id: 'vivai-va', page: 2 }],
+  ])
+})
+
+test('Conversation removal requires confirmation and preserves the project, messages and assignment', async (t) => {
+  const { call, ws, launched } = await fixture(t)
+  const id = randomUUID(),
+    second = randomUUID(),
+    path = 'conversations/' + id
+  await call('conversations', { id, project: 'feed-monitor' })
+  await call('conversations', { id: second, project: 'vivai-va' })
+  await call(path + '/messages', { id: randomUUID(), mode: 'task', text: 'Review latest changes' })
+  const before = await call(path)
+  assert.equal(before.requests[0].card, 'feed-monitor~t_demo')
+  await call('preferences', { project: 'feed-monitor', conversation: id })
+  await call(path + '/remove', {}, 400)
+  await call(path + '/remove', { confirm: true }, 401, { cookie: 'invalid' })
+  await call(path + '/remove', { confirm: true }, 403, { origin: 'https://invalid.example' })
+  assert.equal((await call('conversations')).length, 2)
+  await call(path + '/remove', { confirm: true })
+  await call(path + '/remove', { confirm: true })
+  assert.equal((await call('preferences')).conversation, undefined)
+  assert.deepEqual(
+    (await call('conversations')).map((c) => c.id),
+    [second],
+  )
+  const [removed] = await call('conversations?removed=true')
+  assert.equal(removed.id, id)
+  assert.equal(removed.requestCount, 1)
+  assert.ok(removed.removedAt)
+  await call(path, null, 400)
+  await call(path + '/messages', { id: randomUUID(), mode: 'chat', text: 'hello' }, 400)
+  await call('preferences', { conversation: id }, 400)
+  await call('conversations', { id, project: 'myidhub' }, 400)
+  await call(path + '/restore', {})
+  assert.deepEqual(await call('conversations?removed=true'), [])
+  assert.equal(ws.conversation(id).project, 'feed-monitor')
+  assert.deepEqual(await call(path), before)
+  assert.equal(launched.length, 1)
+})
+
+test('Re-review pins only the PR from the current conversation and reloads it through normal launch', async (t) => {
+  const { ws, call, launched } = await fixture(t)
+  const { git } = await import('../scripts/core.mjs')
+  const original = readRegistry()
+  const repo = mkdtempSync(join(home, 'review-repo-'))
+  git(repo, 'init', '-q')
+  git(
+    repo,
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@example.invalid',
+    'commit',
+    '--allow-empty',
+    '-qm',
+    'fixture',
+  )
+  git(repo, 'remote', 'add', 'origin', 'git@bitbucket.org:team/project.git')
+  const project = 'hermes-style'
+  save(registry, { ...original, [project]: { repo } })
+  t.after(() => save(registry, original))
+  const conversation = randomUUID(),
+    other = randomUUID()
+  for (const id of [conversation, other]) await call('conversations', { id, project })
+  const preview = 'projects/hermes-style/preview'
+  const path = 'conversations/' + conversation
+  const send = (text, mode = 'auto', id = randomUUID()) => call(path + '/messages', { text, id, mode })
+  const link = 'https://bitbucket.org/team/project/pull-requests/39'
+  const text = 'the PR is updated, please perform a code review again'
+  await send('Review this pull request.\n' + link)
+  await call(preview, { text, conversation: other }, 400)
+  await call('projects/feed-monitor/preview', { text, conversation }, 400)
+  await call(preview, { text }, 400)
+  await call(preview, { text: 'Review PR #39 and PR #40', conversation }, 400)
+  for (const prompt of [
+    text,
+    'Review it again',
+    'PR-ul a fost actualizat, fă din nou review',
+    'Revizuiește din nou',
+  ]) {
+    const plan = await call(preview, { conversation, text: prompt })
+    assert.equal(plan.target.prId, 39)
+    assert.deepEqual(plan.allowed, ['review-change'])
+    assert.equal(plan.write || plan.push, false)
+  }
+  for (const prompt of [
+    'Review the latest changes',
+    'Review local changes again',
+    'Do not review this PR again',
+    'Should I review the PR again?',
+    'Fix this bug and push after review',
+  ]) {
+    assert.equal((await call(preview, { conversation, text: prompt })).target, undefined)
+  }
+  await send(text, 'chat')
+  await send('Should I review the PR again?')
+  await send('Do not review the PR again')
+  assert.equal(launched.length, 1)
+  const id = randomUUID()
+  await send(text, 'auto', id)
+  await send(text, 'auto', id)
+  assert.equal(launched.length, 2)
+  const resolved = text + '\n' + link
+  const history = await call(path)
+  assert.equal(history.requests.at(-1).text, text)
+  assert.equal(history.messages.at(-2).text, resolved)
+  assert.equal(launched[1].text, resolved)
+  assert.equal(launched[1].preview.target.prId, 39)
+  const agents = ws.agents
+  ws.agents = async () => (await agents()).filter((a) => a.role !== 'reviewer')
+  const pending = await send(text)
+  ws.agents = agents
+  await send('Review PR #40')
+  assert.equal(launched.at(-1).preview.target.prId, 40)
+  await call(preview, { conversation, text }, 400)
+  await call('tasks/' + pending.id + '/retry', {})
+  assert.equal(launched.at(-1).text, resolved)
+  assert.equal(launched.length, 4)
+  assert.equal((await call(preview, { conversation, text: 'Review PR #39' })).target.prId, 39)
+  git(repo, 'remote', 'set-url', 'origin', 'git@bitbucket.org:team/different.git')
+  await call(preview, { conversation, text: 'Review ' + link }, 400)
+})

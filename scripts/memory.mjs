@@ -29,9 +29,21 @@ export function safeText(value){
     throw Error('Provide a short sanitized English note without secrets.')
   return value.trim()
 }
-function sources(id,revision){
+function sources(id,revision,workspace){
   const {repo,brief}=project(id)
   const files=new Map([['@project',digest(brief)]])
+  if(workspace){
+    // PR commits live only in the temporary import. Hash the filtered files for source validation.
+    for(const path of git(workspace,'ls-files','-co','--exclude-standard','-z').split('\0').filter(Boolean)){
+      const candidate=join(workspace,path)
+      try {
+        if(realpathSync(candidate)!==candidate||!lstatSync(candidate).isFile()) continue
+        const bytes=readFileSync(candidate)
+        files.set(path,createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex'))
+      } catch {} // deleted path
+    }
+    return files
+  }
   for(const row of git(repo,'ls-tree','-r','-z',revision).split('\0')){
     const match=row.match(/^100(?:644|755) blob (\w+)\t([^\n\t]+)$/)
     if(match) files.set(match[2],match[1])
@@ -49,7 +61,7 @@ function propose(id,revision,files,source,note){
   return key
 }
 export function suggest(info,source,note){
-  return propose(info.id,info.head,sources(info.id,info.head),source,note)
+  return propose(info.id,info.head,sources(info.id,info.head,info.comparison?info.workspace:null),source,note)
 }
 export function onboard(id,revision,preview=false){
   const {brief}=project(id)
@@ -72,8 +84,8 @@ export function onboard(id,revision,preview=false){
   }
   return items.map(([source,note])=>({source,note,...(preview?{}:{id:propose(id,revision,files,source,note)})}))
 }
-function entries(id,revision,workspace){
-  const files=sources(id,revision)
+function entries(id,revision,workspace,comparison){
+  const files=sources(id,revision,comparison?workspace:null)
   return records(id).filter(entry=>entry.project===id).map(entry=>{
     let stale=files.get(entry.source)!==entry.blob
     if(!stale&&workspace&&entry.source!=='@project'){
@@ -91,7 +103,7 @@ function entries(id,revision,workspace){
 }
 export function context(info){
   const global=existsSync(preferences)?json(preferences):{}
-  const memory=entries(info.id,info.head,info.workspace)
+  const memory=entries(info.id,info.head,info.workspace,info.comparison)
   return {language:'English',preferences:(global.preferences||[]).map(safeText),
     knowledge:memory.filter(e=>e.status==='approved'),staleSources:memory.filter(e=>e.status==='stale').map(e=>e.source)}
 }

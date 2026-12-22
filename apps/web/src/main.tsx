@@ -1,0 +1,1018 @@
+import { ConversationHistory, ConversationRow, RemoveConversation } from './Conversations'
+import { RunActivity } from './RunActivity'
+import { PullRequests } from './PullRequests'
+import type { PullRequest } from '../../../packages/contracts/index'
+import { ReviewReport } from './Review'
+import { createRoot } from 'react-dom/client'
+import { useState, useEffect, useRef, type ReactNode } from 'react'
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
+import Markdown from 'react-markdown'
+import {
+  ArrowUp,
+  ArrowUpRight,
+  ArrowRight,
+  Bug,
+  ChevronDown,
+  Check,
+  CircleAlert,
+  ArrowDown,
+  Database,
+  FolderGit2,
+  GitBranch,
+  GitPullRequest,
+  History,
+  LayoutGrid,
+  Lightbulb,
+  ListChecks,
+  LoaderCircle,
+  MessageSquare,
+  Moon,
+  Network,
+  PanelLeft,
+  PanelRight,
+  Plus,
+  Search,
+  Settings2,
+  ShieldCheck,
+  Sun,
+  Users,
+  Workflow,
+  X,
+  Activity,
+  Columns3,
+} from 'lucide-react'
+import {
+  api,
+  Button,
+  Tool,
+  Glyph,
+  Artwork,
+  pretty,
+  roleName,
+  Badge,
+  Empty,
+  Stamp,
+  type Agent,
+  type Card,
+  type Project,
+  type Conversation,
+  type Detail,
+  type Thread,
+  type RequestRow,
+} from './ui'
+import { AgentList, Settings, Team, Projects, Memory, Board, TaskPage, type Action } from './Panels'
+import '@fontsource-variable/inter'
+import './style.css'
+
+const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } })
+const reviewPrompt = 'Review this pull request against the business rules, documentation and tests.'
+const prompts = [
+  [Bug, 'Investigate a bug', 'Trace unexpected behavior', 'Investigate why '],
+  [
+    GitPullRequest,
+    'Review code',
+    'Select a PR or local changes',
+    'Review the latest changes against the business rules, documentation and tests.',
+  ],
+  [Lightbulb, 'Plan a feature', 'Map requirements and impact', 'Plan a feature to '],
+  [
+    ListChecks,
+    'Run verification',
+    'Validate the current build',
+    'Verify the current build using the registered checks.',
+  ],
+] as const
+const nav = [
+  ['chat', 'Chat', MessageSquare],
+  ['tasks', 'Tasks', Columns3],
+  ['changes', 'Changes', GitPullRequest],
+  ['agents', 'Agents', Users],
+  ['memory', 'Memory', Database],
+] as const
+const order = ['feed-monitor', 'fxmaniacs', 'myidhub', 'vivai-chat', 'vivai-va', 'hermes-style']
+type Page = 'chat' | 'tasks' | 'changes' | 'agents' | 'memory' | 'settings' | 'projects'
+
+function Welcome({
+  name,
+  choose,
+  review,
+}: {
+  name: string
+  review: () => void
+  choose: (text: string) => void
+}) {
+  return (
+    <div className="welcome">
+      <Artwork />
+      <h1>What can I help with?</h1>
+      <p>
+        Describe a task for <strong>{name}</strong>. I’ll coordinate the agents.
+      </p>
+      <div className="suggestions">
+        {prompts.map(([Icon, title, subtitle, text]) => (
+          <button key={title} onClick={() => (Icon === GitPullRequest ? review() : choose(text))}>
+            <span className="mini">
+              <Icon size={18} strokeWidth={1.8} />
+            </span>
+            <span>
+              {title}
+              <small>{subtitle}</small>
+            </span>
+            <ArrowUpRight size={15} />
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+function Preview({
+  row,
+  cards,
+  reload,
+  comparison,
+  action,
+  inspect,
+  settings,
+}: {
+  row: RequestRow
+  cards: Card[]
+  reload: () => void
+  comparison?: Detail['comparison']
+  action: Action
+  inspect: (key: string) => void
+  settings: () => void
+}) {
+  const { plan, stage } = row
+  const blocked = cards.find((c) => c.status === 'blocked')
+  const status = blocked
+    ? 'blocked'
+    : cards.length && cards.every((c) => c.status === 'done')
+      ? 'done'
+      : cards.find((c) => c.status === 'running')
+        ? 'running'
+        : stage
+  const [push, setPush] = useState(false)
+  const [busy, setBusy] = useState(false)
+  function submit(allow: boolean) {
+    setBusy(true)
+    action(async () => {
+      try {
+        await api('tasks/' + row.id + (stage === 'setup' ? '/retry' : '/confirm'), {
+          ...(stage === 'setup' ? {} : { allow, push }),
+        })
+        await client.invalidateQueries({ queryKey: ['thread'] })
+      } finally {
+        setBusy(false)
+      }
+    })
+  }
+  if (stage === 'chat' && !row.error) return null
+  return (
+    <div className="box preview">
+      <div className="row">
+        <h3>{pretty(plan.suggested)}</h3>
+        <Badge status={stage === 'confirm' ? 'confirmation required' : status} />
+      </div>
+      <Stamp at={row.at} label="Requested" />
+      <p className="mt-2 whitespace-pre-wrap break-words">{row.text}</p>
+      {plan.chatModel && (
+        <p className="text-xs">
+          Orchestrator · {plan.chatModel.model} · {plan.chatModel.effort} · {plan.chatModel.reason}
+        </p>
+      )}
+      <p className="my-2">Proposed team · {plan.roles.map(roleName).join(' → ')}</p>
+      <p>
+        {plan.write ? 'New Git worktree · Edits and commits' : 'Read-only investigation'} ·{' '}
+        {comparison
+          ? 'Atlassian MCP · PR #' +
+            comparison.prId +
+            ' · ' +
+            comparison.source +
+            ' → ' +
+            comparison.destination +
+            ' · ' +
+            comparison.files +
+            ' files'
+          : plan.target
+            ? 'Atlassian MCP · PR #' + plan.target.prId
+            : plan.head.slice(0, 9)}
+      </p>
+      {stage === 'confirm' && (
+        <>
+          <p className="warning mt-3">
+            Developer will have full host access, including files outside the repository, the network and Git
+            credentials.
+          </p>
+          {plan.push && (
+            <label className="flex items-center gap-2 mt-3">
+              <input type="checkbox" checked={push} onChange={(e) => setPush(e.target.checked)} />
+              Allow push to origin after independent approval
+            </label>
+          )}
+          <div className="flex gap-2 mt-4">
+            <Button disabled={busy || (plan.push && !push)} onClick={() => submit(true)}>
+              Confirm implementation
+            </Button>
+            <Button variant="secondary" disabled={busy} onClick={() => submit(false)}>
+              Decline
+            </Button>
+          </div>
+        </>
+      )}
+      {blocked && (
+        <div className="inset">
+          <h3>{roleName(blocked.role)} blocked</h3>
+          <p className="warning whitespace-pre-wrap">
+            {blocked.result || blocked.failure || blocked.comment || 'Open the assignment for details.'}
+          </p>
+          {!plan.write && (plan.target || /\b(?:PR|pull[ -]requests?)\b/i.test(row.text)) && (
+            <Button variant="secondary" onClick={reload}>
+              Load request for a fresh review
+            </Button>
+          )}
+        </div>
+      )}
+      {row.error && <p className="warning mt-2">{row.error}</p>}
+      {stage === 'setup' && (
+        <div className="flex gap-2 mt-3">
+          <Button onClick={settings}>Open setup</Button>
+          <Button variant="secondary" disabled={busy} onClick={() => submit(true)}>
+            Retry
+          </Button>
+        </div>
+      )}
+      {row.card && (
+        <Button size="sm" variant="secondary" className="mt-3" onClick={() => inspect(row.card!)}>
+          View assignment <ArrowRight />
+        </Button>
+      )}
+    </div>
+  )
+}
+function App({ prefs }: { prefs: any }) {
+  const [project, setProject] = useState<string>(prefs.project || 'feed-monitor')
+  const [conversation, setConversation] = useState<string>(prefs.conversation || '')
+  const [page, setPage] = useState<Page>('chat')
+  const [role, setRole] = useState('orchestrator')
+  const [light, setLight] = useState(prefs.theme === 'light')
+  const [left, setLeft] = useState(window.innerWidth >= 850)
+  const [right, setRight] = useState(window.innerWidth >= 1120)
+  const [history, setHistory] = useState(false)
+  const [picker, setPicker] = useState(false)
+  const [removing, setRemoving] = useState<Conversation | null>(null)
+  const [fromStart, setFromStart] = useState(false)
+  const [error, setError] = useState('')
+  const [chosen, setChosen] = useState('')
+  const [mode, setMode] = useState('auto')
+  const [draft, setDraft] = useState('')
+  const [prOpen, setPrOpen] = useState(false)
+  const [pr, setPr] = useState<PullRequest | null>(null)
+  const request = pr ? (draft.trim() || reviewPrompt) + '\n' + pr.url : draft.trim()
+  const [debounced, setDebounced] = useState('')
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(request), 350)
+    return () => clearTimeout(timer)
+  }, [request])
+  const showPreview = !!debounced && debounced === request && mode !== 'chat' && page === 'chat'
+  const proposal = useQuery({
+    queryKey: ['preview', project, conversation, mode, debounced],
+    enabled: showPreview,
+    gcTime: 0,
+    queryFn: () =>
+      api<RequestRow['plan']>('projects/' + project + '/preview', {
+        text: debounced,
+        conversation: conversation || undefined,
+        mode,
+      }),
+  })
+  const preview = showPreview ? proposal.data : null
+  const [sending, setSending] = useState(false)
+  const input = useRef<HTMLTextAreaElement>(null)
+  const chat = useRef<HTMLDivElement>(null)
+  const pending = useRef<{ id: string; conv: string; text: string; mode: string } | null>(null)
+  const projects = useQuery({
+    queryKey: ['projects'],
+    queryFn: () => api<Project[]>('projects'),
+    refetchInterval: 30000,
+  })
+  const list = [...(projects.data || [])].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
+  const selected = list.find((p) => p.id === project)
+  const agents = useQuery({
+    queryKey: ['agents'],
+    queryFn: () => api<Agent[]>('agents'),
+    refetchInterval: 35000,
+  })
+  const health = useQuery({ queryKey: ['health'], queryFn: () => api('health'), refetchInterval: 45000 })
+  const conversations = useQuery({
+    queryKey: ['conversations'],
+    queryFn: () => api<Conversation[]>('conversations'),
+    refetchOnWindowFocus: true,
+  })
+  const projectChats = (conversations.data || []).filter((c) => c.project === project)
+  const cards = useQuery({
+    queryKey: ['cards', project],
+    queryFn: () => api<Card[]>('projects/' + project + '/tasks'),
+    refetchInterval: conversation ? 20000 : 6000,
+  })
+  const board = cards.data || []
+  const thread = useQuery({
+    queryKey: ['thread', conversation],
+    queryFn: () => api<Thread>('conversations/' + conversation),
+    enabled: !!conversation,
+  })
+  const data = thread.data
+  const active = data?.requests.some((r) => r.active)
+  const current = data?.requests.filter((r) => r.card).at(-1)?.card
+  const key = page === 'changes' ? chosen || current || board[0]?.id || '' : current || ''
+  const details = useQuery({
+    queryKey: ['detail', key],
+    queryFn: () => api<Detail>('tasks/' + key),
+    enabled: !!key && (page === 'chat' || page === 'changes'),
+    refetchOnWindowFocus: true,
+    refetchInterval: (q) => {
+      const task = q.state.data
+      if (task?.cards.some((c) => ['ready', 'review', 'running'].includes(c.status))) return 5000
+      // Hermes can write the final token counters after the card completes.
+      return task?.models?.some((m) => m.ended && Date.now() - m.ended < 60000) ? 15000 : false
+    },
+  })
+  const detail = details.data
+  const setup = agents.data?.filter((a) => a.ready && a.auth).length || 0
+  const staff = agents.data || []
+  const issue =
+    error ||
+    projects.error?.message ||
+    conversations.error?.message ||
+    agents.error?.message ||
+    cards.error?.message ||
+    (page === 'chat' ? thread.error?.message : '') ||
+    ((page === 'changes' || page === 'chat') && key ? details.error?.message : '')
+  const action: Action = async (fn) => {
+    setError('')
+    try {
+      await fn()
+    } catch (e: any) {
+      setError(e.message)
+    }
+  }
+  function save(p: any) {
+    void api('preferences', p).catch((e) => setError(e.message))
+  }
+  function toggle() {
+    save({ theme: light ? 'dark' : 'light' })
+    setLight(!light)
+  }
+  function go(to: Page) {
+    setPage(to)
+    setError('')
+    setPicker(false)
+    setPrOpen(false)
+    if (window.innerWidth < 850) setLeft(false)
+    if (window.innerWidth < 1120) setRight(false)
+  }
+  function select(p: string, c = '') {
+    setProject(p)
+    setConversation(c)
+    setChosen('')
+    setHistory(false)
+    setFromStart(!!c)
+    go('chat')
+    setDraft('')
+    setPr(null)
+    pending.current = null
+    save({ project: p, conversation: c || null })
+  }
+  function removed(id: string) {
+    if (id !== conversation) return
+    pending.current = null
+    setConversation('')
+    setChosen('')
+    setDraft('')
+    setPr(null)
+    setFromStart(false)
+    client.removeQueries({ queryKey: ['thread', id] })
+  }
+  function configure(name = 'orchestrator') {
+    setRole(name)
+    go('settings')
+  }
+  function inspect(id: string) {
+    setChosen(id)
+    go('changes')
+  }
+  function choose(text: string) {
+    setPr(null)
+    setPrOpen(false)
+    setDraft(text)
+    requestAnimationFrame(() => input.current?.focus())
+  }
+  function send() {
+    if (sending || active || !request) return
+    if (request.length > 10000) {
+      setError('Shorten the request to fit the pull request link.')
+      return
+    }
+    if (showPreview && proposal.error) {
+      setError(proposal.error.message)
+      return
+    }
+    const text = request
+    if (!staff.find((a) => a.role === 'orchestrator')?.auth) {
+      configure()
+      return
+    }
+    const req =
+      pending.current?.text === text && pending.current.mode === mode
+        ? pending.current
+        : { id: crypto.randomUUID(), conv: conversation || crypto.randomUUID(), text, mode }
+    setFromStart(false)
+    pending.current = req
+    setSending(true)
+    action(async () => {
+      try {
+        if (!conversation) await api('conversations', { id: req.conv, project })
+        await api('conversations/' + req.conv + '/messages', { id: req.id, mode, text })
+        if (pending.current === req) {
+          setConversation(req.conv)
+          save({ conversation: req.conv, project })
+          pending.current = null
+          setDraft('')
+          setPr(null)
+        }
+        void client.invalidateQueries({ queryKey: ['conversations'] })
+        void client.invalidateQueries({ queryKey: ['thread', req.conv] })
+      } finally {
+        setSending(false)
+      }
+    })
+  }
+  useEffect(() => {
+    if (!conversation) return
+    const events = new EventSource('/api/conversations/' + conversation + '/events')
+    events.onmessage = (e) => {
+      const event = JSON.parse(e.data)
+      if (event.kind === 'removed') {
+        events.close()
+        removed(conversation)
+        void client.invalidateQueries({ queryKey: ['conversations'] })
+        return
+      }
+      if (event.kind === 'stream')
+        client.setQueryData<Thread>(['thread', conversation], (d) =>
+          d ? { ...d, stream: event.stream, tool: event.tool } : d,
+        )
+      if (event.kind === 'refresh') void client.invalidateQueries({ queryKey: ['thread', conversation] })
+      if (['refresh', 'board'].includes(event.kind)) {
+        void client.invalidateQueries({ queryKey: ['cards', project] })
+        void client.invalidateQueries({ queryKey: ['detail'] })
+      }
+    }
+    return () => events.close()
+  }, [conversation, project])
+  const hasThread = !!data
+  useEffect(() => {
+    if (fromStart && chat.current) chat.current.scrollTop = 0
+  }, [fromStart, conversation, page, hasThread])
+  useEffect(() => {
+    if (!fromStart && chat.current) chat.current.scrollTop = chat.current.scrollHeight
+  }, [data?.stream, data?.messages.length, data?.requests.at(-1)?.stage, page, fromStart, conversation])
+  useEffect(() => {
+    if (!fromStart && page === 'chat' && detail?.review && data?.requests.at(-1)?.card === key)
+      chat.current?.querySelector('.review-report')?.scrollIntoView({ block: 'start' })
+  }, [key, page, detail?.review?.at, data?.requests.at(-1)?.card])
+  useEffect(() => {
+    function keys(e: KeyboardEvent) {
+      if (!removing && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setHistory(true)
+      }
+      if (e.key === 'Escape') {
+        setPicker(false)
+        if (window.innerWidth < 1120) setRight(false)
+      }
+    }
+    window.addEventListener('keydown', keys)
+    return () => window.removeEventListener('keydown', keys)
+  })
+  const projectItems = list.map((p) => (
+    <button
+      title={p.name}
+      key={p.id}
+      className={'nav ' + (project === p.id ? 'project-on' : '')}
+      onClick={() => select(p.id)}
+    >
+      <Glyph name={p.id} small />
+      {p.name}
+      {p.id === project && <i className="point" />}
+    </button>
+  ))
+  const openHistory = () => setHistory(true)
+  const activeCount = board.filter((x) => x.status === 'running').length
+  const requestCards = data?.requests.filter((r) => r.stage !== 'chat' || r.error) || []
+  function body(): ReactNode {
+    if (page === 'projects') return <Projects list={list} select={(p) => select(p.id)} />
+    if (page === 'tasks') return <Board cards={board} select={inspect} />
+    if (page === 'agents') return <Team agents={staff} cards={board} open={configure} />
+    if (page === 'settings')
+      return (
+        <Settings
+          agents={staff}
+          role={role}
+          setRole={setRole}
+          light={light}
+          toggle={toggle}
+          action={action}
+          health={health.data}
+        />
+      )
+    if (page === 'memory') return <Memory key={project} id={project} action={action} />
+    if (page === 'changes')
+      return (
+        <TaskPage
+          key={key}
+          cards={board}
+          task={key}
+          detail={detail}
+          select={inspect}
+          light={light}
+          action={action}
+          back={() => go('tasks')}
+        />
+      )
+    return (
+      <>
+        <div className="transcript" ref={chat}>
+          {!conversation ? (
+            <Welcome name={selected?.name || project} choose={choose} review={() => setPrOpen(true)} />
+          ) : !data ? (
+            <Empty>{thread.isPending ? 'Opening conversation…' : 'Conversation unavailable'}</Empty>
+          ) : (
+            <div className="messages">
+              {data.messages.map((m, i) => (
+                <div key={i} className={'message ' + m.role}>
+                  {m.role === 'assistant' && (
+                    <h3>
+                      <Glyph name="orchestrator" small /> Orchestrator
+                    </h3>
+                  )}
+                  <Markdown
+                    skipHtml
+                    components={{
+                      img: () => null,
+                      a: ({ href, children }) =>
+                        /^https?:/.test(href || '') ? (
+                          <a target="_blank" rel="noreferrer" href={href}>
+                            {children}
+                          </a>
+                        ) : (
+                          <>{children}</>
+                        ),
+                    }}
+                  >
+                    {m.text}
+                  </Markdown>
+                  <Stamp at={m.at} />
+                </div>
+              ))}
+              {active && (
+                <div className="message assistant">
+                  <h3>
+                    <LoaderCircle className="spin" /> {data.tool ? 'Coordinating agents' : 'Orchestrator'}
+                  </h3>
+                  {data.stream}
+                </div>
+              )}
+              {requestCards
+                .filter((r) => !detail?.review || r.card !== key)
+                .map((r) => (
+                  <Preview
+                    row={r}
+                    cards={
+                      r.card && r.card === key && detail
+                        ? detail.cards
+                        : board.filter((c) => c.root === r.card)
+                    }
+                    comparison={r.card === key ? detail?.comparison : undefined}
+                    reload={() => {
+                      setMode('task')
+                      choose(r.text)
+                    }}
+                    key={r.id}
+                    action={action}
+                    inspect={inspect}
+                    settings={() => configure(staff.find((a) => !a.auth)?.role)}
+                  />
+                ))}
+              {detail?.review && (
+                <>
+                  <ReviewReport task={key} detail={detail} key={key} />
+                  <Button variant="secondary" size="sm" onClick={() => inspect(key)}>
+                    View assignment <ArrowRight />
+                  </Button>
+                </>
+              )}
+              {!detail?.review && detail?.cards.at(-1)?.result && (
+                <div className="box">
+                  <h3>Assignment report</h3>
+                  <Stamp at={detail.cards.at(-1)?.ended} />
+                  <p className="whitespace-pre-wrap mt-3">{detail.cards.at(-1)?.result}</p>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+        <div className="composer-wrap">
+          <div className="composer">
+            {showPreview && proposal.error && (
+              <div className="warning px-4 pt-3 text-xs">
+                {proposal.error.message}
+                {proposal.error.message.startsWith('Choose a pull request') && (
+                  <Button variant="secondary" size="sm" className="ml-2" onClick={() => setPrOpen(true)}>
+                    <GitPullRequest /> Choose PR
+                  </Button>
+                )}
+              </div>
+            )}
+            {preview && (preview.write || preview.target || mode === 'task') && (
+              <div className="px-4 pt-3 text-xs leading-5 opacity-80">
+                {pretty(preview.suggested)} · {preview.write ? 'Edits and commits' : 'Read only'}
+                {preview.target && ' · Atlassian MCP · PR #' + preview.target.prId + ' · Latest revision'}
+                {preview.push ? ' · Reviewed push' : ''}
+                {preview.write ? ' · Confirmation required' : ''}
+              </div>
+            )}
+            {pr && (
+              <div className="pr-selected">
+                <button
+                  type="button"
+                  disabled={sending}
+                  onClick={() => setPrOpen(true)}
+                  title="Change pull request"
+                >
+                  <GitPullRequest size={16} />
+                  <b>#{pr.id}</b>
+                  <span className="truncate">{pr.title}</span>
+                  <ChevronDown size={14} />
+                </button>
+                <button
+                  aria-label="Remove pull request"
+                  disabled={sending}
+                  onClick={() => choose(draft === reviewPrompt ? '' : draft)}
+                >
+                  <X size={15} />
+                </button>
+              </div>
+            )}
+            <textarea
+              ref={input}
+              maxLength={pr ? 9999 - pr.url.length : 10000}
+              placeholder="Ask Stackato to investigate, build, or review…"
+              aria-label="Request"
+              value={draft}
+              disabled={sending}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  send()
+                }
+              }}
+            />
+            <div className="row">
+              <div className="flex items-center gap-3">
+                <label className="mode">
+                  <Workflow size={15} />
+                  {mode === 'auto' ? 'Auto route' : mode === 'chat' ? 'Chat only' : 'Create task'}
+                  <ChevronDown size={13} />
+                  <select aria-label="Routing mode" value={mode} onChange={(e) => setMode(e.target.value)}>
+                    <option value="auto">Auto route</option>
+                    <option value="chat">Chat only</option>
+                    <option value="task">Create task</option>
+                  </select>
+                </label>
+                <span className="permissions">
+                  <ShieldCheck size={14} />
+                  {mode === 'chat'
+                    ? 'No assignments'
+                    : pr || preview?.target
+                      ? 'Read-only review'
+                      : 'Ask before edits'}
+                </span>
+              </div>
+              <Button
+                size="icon"
+                className="send"
+                aria-label="Send request"
+                title="Send request"
+                onClick={send}
+                disabled={!request || sending || active}
+              >
+                {sending ? <LoaderCircle className="spin" /> : <ArrowUp size={19} strokeWidth={2.4} />}
+              </Button>
+            </div>
+          </div>
+          <div className="hint">
+            <span>
+              <kbd>Enter</kbd> to send
+            </span>
+            <span>
+              <kbd>Shift</kbd> + <kbd>Enter</kbd> for a new line
+            </span>
+          </div>
+        </div>
+      </>
+    )
+  }
+  return (
+    <div className={'shell ' + (light ? 'light' : '')}>
+      {(left || right) && (
+        <div
+          className={'scrim ' + (right ? 'for-right' : '')}
+          onClick={() => {
+            if (window.innerWidth < 850) setLeft(false)
+            setRight(false)
+          }}
+        />
+      )}
+      {left && (
+        <aside className="sidebar">
+          <div className="brand">
+            <img src="/stackato.svg" width="26" alt="" />
+            <strong>Stackato</strong>
+            <span className="ml-auto">
+              <Tool icon={PanelLeft} title="Hide sidebar" click={() => setLeft(false)} />
+            </span>
+          </div>
+          <div className="navscroll">
+            <Button className="new" onClick={() => select(project)}>
+              <Plus size={17} /> New request
+            </Button>
+            {nav.map(([id, title, Icon]) => (
+              <button className={'nav ' + (id === page ? 'on' : '')} key={id} onClick={() => go(id)}>
+                <Icon />
+                {title}
+                {id === 'tasks' && !!board.length && <span className="counter">{board.length}</span>}
+              </button>
+            ))}
+            <div className="group">
+              <button onClick={() => go('projects')}>Projects</button>
+              <Tool icon={LayoutGrid} title="Explore projects" click={() => go('projects')} />
+            </div>
+            {projectItems}
+            <div className="group">
+              <button onClick={openHistory}>Project chats · {projectChats.length}</button>
+              <Tool icon={Search} title="Search conversations (Ctrl K)" click={openHistory} />
+            </div>
+            <button className="all-conversations" onClick={openHistory}>
+              <History size={14} />
+              All conversations
+            </button>
+            {projectChats.map((c) => (
+              <ConversationRow
+                key={c.id}
+                item={c}
+                current={conversation}
+                select={select}
+                remove={setRemoving}
+              />
+            ))}
+            {!projectChats.length && (
+              <p className="no-recent">{conversations.isPending ? 'Loading…' : 'No conversations yet'}</p>
+            )}
+          </div>
+          <div className="sidebar-foot">
+            <div className="row">
+              <button className={'nav ' + (page === 'settings' ? 'on' : '')} onClick={() => configure()}>
+                <Settings2 />
+                Settings
+              </button>
+              <Tool icon={light ? Moon : Sun} title="Toggle theme" click={toggle} />
+            </div>
+            <div className="status">
+              <i className={health.data?.online ? 'connected' : ''} />
+              {health.data?.online
+                ? 'Hermes connected'
+                : health.isPending
+                  ? 'Connecting…'
+                  : 'Gateway offline'}
+              <span>{health.data?.version && 'v' + health.data.version}</span>
+            </div>
+          </div>
+        </aside>
+      )}
+      <main>
+        <header>
+          {!left && <Tool icon={PanelLeft} title="Show sidebar" click={() => setLeft(true)} />}
+          <div className="relative">
+            <button className="project-title" onClick={() => setPicker(!picker)}>
+              <FolderGit2 size={17} />
+              {selected?.name || project}
+              <ChevronDown size={14} />
+            </button>
+            {picker && <div className="picker">{projectItems}</div>}
+          </div>
+          <span className="divider">/</span>
+          <span className="branch">
+            <GitBranch size={14} />
+            {detail?.comparison && (page === 'chat' || page === 'changes')
+              ? 'PR #' +
+                detail.comparison.prId +
+                ' · ' +
+                detail.comparison.source +
+                ' → ' +
+                detail.comparison.destination
+              : selected?.branch}
+          </span>
+          <div className="ml-auto flex gap-1">
+            {page === 'chat' && !!data?.messages.length && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="chat-jump"
+                aria-label={fromStart ? 'Latest' : 'Messages'}
+                title={fromStart ? 'Go to latest reply and results' : 'Read conversation from the beginning'}
+                onClick={() => setFromStart(!fromStart)}
+              >
+                {fromStart ? (
+                  <>
+                    <ArrowDown />
+                    Latest
+                  </>
+                ) : (
+                  <>
+                    <MessageSquare />
+                    Messages · {data.messages.length}
+                  </>
+                )}
+              </Button>
+            )}
+            <Tool icon={History} title="Conversation history" click={openHistory} />
+            <Tool icon={PanelRight} title="Toggle agent activity" click={() => setRight(!right)} />
+          </div>
+        </header>
+        {issue && (
+          <div className="notice">
+            <CircleAlert size={16} />
+            {issue}
+            <Tool
+              icon={X}
+              title="Dismiss"
+              click={() => {
+                setError('')
+                void client.invalidateQueries()
+              }}
+            />
+          </div>
+        )}
+        <div className={'surface ' + (page === 'chat' ? 'is-chat' : '')}>{body()}</div>
+      </main>
+      {right && (
+        <aside className="activity">
+          <div className="activityhead">
+            <Activity size={17} />
+            Agent activity<span className="count">{activeCount} active</span>
+            <span className="close-rail">
+              <Tool icon={X} title="Close activity" click={() => setRight(false)} />
+            </span>
+          </div>
+          <div className="railbody">
+            {detail && page === 'chat' ? (
+              <>
+                <div className="group">Current workflow</div>
+                <h3>{pretty(detail.workflow)}</h3>
+                {detail.cards.map((c) => (
+                  <button className="flowstep" key={c.id} onClick={() => inspect(c.id)}>
+                    <Glyph name={c.role} />
+                    <span>
+                      {roleName(c.role)}
+                      {c.model && (
+                        <small className="block text-muted text-[10px]">
+                          {detail.models?.findLast((m) => m.card === c.card && m.role === c.role)?.actual ||
+                            c.model}{' '}
+                          · {c.effort}
+                        </small>
+                      )}
+                      <RunActivity compact card={c} models={detail.models} />
+                      <Stamp label="Created" at={c.created} />
+                    </span>
+                    <Badge status={c.status} />
+                  </button>
+                ))}
+                <div className="group">Workspace</div>
+                <p className="branch break-all">
+                  <GitBranch size={14} />
+                  {detail.branch || 'Snapshot'}
+                </p>
+                <p className="my-3 text-sm">{detail.files.length} changed files</p>
+                {detail.required.map((k) => (
+                  <div className="row my-3 text-sm" key={k}>
+                    {k}
+                    <Badge status={detail.results[k]?.outcome || 'pending'} />
+                  </div>
+                ))}
+                <Button variant="secondary" className="w-full" onClick={() => inspect(key)}>
+                  Inspect changes
+                </Button>
+              </>
+            ) : (
+              <>
+                <div className="group">
+                  Engineering team <span>{staff.length || 8}</span>
+                </div>
+                <AgentList agents={staff} cards={board} open={configure} />
+              </>
+            )}
+            <div className="railbottom">
+              {setup < 8 ? (
+                <div className="setup">
+                  <div className="flex items-center gap-2">
+                    <Network size={16} />
+                    <strong>Agent setup</strong>
+                    <span className="ml-auto">{setup}/8</span>
+                  </div>
+                  <div className="meter">
+                    {Array.from({ length: 8 }, (_, i) => (
+                      <i className={i < setup ? 'filled' : ''} key={i} />
+                    ))}
+                  </div>
+                  <p>
+                    {setup
+                      ? 'Check model access for the remaining agents.'
+                      : 'Connect OpenAI Codex to start working with your agents.'}
+                  </p>
+                  <Button
+                    variant="secondary"
+                    className="w-full"
+                    onClick={() => configure(staff.find((a) => !a.auth)?.role)}
+                  >
+                    Set up agents <ArrowRight size={14} />
+                  </Button>
+                </div>
+              ) : (
+                <div className="setup">
+                  <Check className="text-accent" />
+                  All agents connected
+                </div>
+              )}
+            </div>
+          </div>
+        </aside>
+      )}
+      {prOpen && (
+        <PullRequests
+          key={project}
+          project={project}
+          name={selected?.name || project}
+          current={pr?.id}
+          close={() => setPrOpen(false)}
+          local={() => choose(prompts[1][3])}
+          select={(item) => {
+            setPr(item)
+            setPrOpen(false)
+            if (!draft.trim() || draft === prompts[1][3]) setDraft(reviewPrompt)
+            requestAnimationFrame(() => input.current?.focus())
+          }}
+        />
+      )}
+      {history && (
+        <ConversationHistory
+          projects={list}
+          items={conversations.data || []}
+          current={conversation}
+          select={select}
+          remove={setRemoving}
+          close={() => setHistory(false)}
+        />
+      )}
+      {removing && (
+        <RemoveConversation
+          item={removing}
+          projectName={list.find((p) => p.id === removing.project)?.name || removing.project}
+          close={() => setRemoving(null)}
+          removed={removed}
+        />
+      )}
+    </div>
+  )
+}
+const root = createRoot(document.getElementById('root')!)
+async function start() {
+  const ticket = location.hash.slice(1)
+  history.replaceState(null, '', location.pathname)
+  if (ticket) await api('session', { ticket })
+  const prefs = await api('preferences')
+  root.render(
+    <QueryClientProvider client={client}>
+      <App prefs={prefs} />
+    </QueryClientProvider>,
+  )
+}
+start().catch((e) =>
+  root.render(
+    <div className="locked">
+      <img src="/stackato.svg" width={48} />
+      <h1>Stackato</h1>
+      <p>{e.message}</p>
+    </div>,
+  ),
+)

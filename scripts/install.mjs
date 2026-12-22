@@ -5,6 +5,9 @@ import { execFileSync } from 'node:child_process'
 import { source, tasks, home, profiles, roles, hermes, read, json, mkdir, register, readRegistry } from './core.mjs'
 
 import {agentDir,agentSkills,agentReady,pluginDir,yaml} from './agents.mjs'
+import {mergeManaged} from './models.mjs'
+import {save} from './core.mjs'
+import {isDeepStrictEqual} from 'node:util'
 import { initPreferences } from './memory.mjs'
 process.umask(0o077)
 initPreferences()
@@ -30,12 +33,14 @@ for (const role of roles) {
       yaml(join(installed,'distribution.yaml')).source!==dir)) throw Error('Unmanaged agent: '+name)
   const plugin=join(installed,'plugins/stackato-guard')
   if(existsSync(plugin)&&!existsSync(join(plugin,'runtime.json'))) throw Error('Unmanaged plugin: '+plugin)
-  const unchanged=existing&&existsSync(join(dir,'config.yaml'))&&
-    read(join(installed,'config.yaml'))===read(join(dir,'config.yaml'))
+  const before=existing?yaml(join(installed,'config.yaml')):null
+  const old=existing&&existsSync(join(dir,'config.yaml'))?yaml(join(dir,'config.yaml')):null
   const config=yaml(join(input,'config.yaml'))
   if(process.env.STACKATO_PROVIDER) config.model.provider=process.env.STACKATO_PROVIDER
   if(process.env.STACKATO_MODEL) config.model.default=process.env.STACKATO_MODEL
   if(config.model.provider!=='copilot') config.plugins.enabled=config.plugins.enabled.filter(n=>n!=='github-copilot')
+  if(config.model.provider=== 'copilot'&&!config.plugins.enabled.includes('github-copilot'))config.plugins.enabled.push('github-copilot')
+  const desired=existing?mergeManaged(before,old,config):config
   mkdir(dir)
   copyFileSync(join(input,'distribution.yaml'),join(dir,'distribution.yaml'))
   writeFileSync(join(dir,'SOUL.md'),read(join(input,'SOUL.md'))+'\n'+read(join(source,'policies/worker.md')))
@@ -68,15 +73,16 @@ for (const role of roles) {
     home:homedir(),boards:join(homedir(),'.hermes/kanban/boards'),
     path:[dirname(process.execPath),bin,'/usr/local/bin','/usr/bin','/bin'].join(':')
   }))
-  if(existing) hermes('profile','update',name,'--yes',...(unchanged?['--force-config']:[]))
+  if(existing) hermes('profile','update',name,'--yes')
   else hermes('profile','install',dir,'--yes')
+  if(existing&&!isDeepStrictEqual(desired,yaml(join(installed,'config.yaml'))))save(join(installed,'config.yaml'),desired)
   const local=yaml(join(installed,'config.yaml'))
   if(local.model.provider==='copilot'&&!existsSync(join(installed,'plugins/github-copilot/plugin.yaml')))
     execFileSync('hermes',['-p',name,'plugins','install','github-copilot','--enable','--yes-deps'],{stdio:'inherit',cwd:home})
   if(!agentReady(role))
     throw Error('Check the installed Stackato plugin and any local config overrides for '+name)
   for(const [path,prior] of obsolete) if(existsSync(path)&&read(path)===prior) rmSync(path)
-  console.log(existing?'Updated':'Installed',name,manifest.version,existing&&!unchanged?'(kept local configuration)':'')
+  console.log(existing?'Updated':'Installed',name,manifest.version,existing&&!isDeepStrictEqual(local,config)?'(kept local configuration)':'')
 }
 const projects=readRegistry()
 for (const [id,entry] of Object.entries(json(join(source,'projects/catalog.json')))) {

@@ -1,19 +1,22 @@
 #!/usr/bin/env node
+import {targetFor} from './review.mjs'
+import {effective} from './models.mjs'
+import {assign,assignment,resume,dispatchBoard} from '../packages/core/assignments.mjs'
 import { parseArgs } from 'node:util'
-import { existsSync, realpathSync, mkdtempSync, rmSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
-import { roles, board, git, hermes, ensureGateway, kanban, json, readRegistry, register, tasks, mkdir } from './core.mjs'
-import { snapshot, resolveRevision } from './snapshot.mjs'
+import { roles, board, git, hermes, kanban, json, readRegistry, register, tasks, mkdir } from './core.mjs'
+import { resolveRevision } from './snapshot.mjs'
 import { sandbox } from './workspace.mjs'
 
-import {repository,checkout,validateCheckout} from './repository.mjs'
+import {checkout} from './repository.mjs'
 import {gate} from './verification.mjs'
 import {memory,onboard} from './memory.mjs'
-import {agentReady as profileReady,login,needsCopilotLogin} from './agents.mjs'
+import {agentReady as profileReady,login,credentialStatus} from './agents.mjs'
 import {intent} from './routing.mjs'
-import {flows,progress,createFlow,resumeState,refresh,selectSkills,deliver} from './workflows.mjs'
+import {flows,progress,refresh,selectSkills,deliver} from './workflows.mjs'
 process.umask(0o077)
 const help = `Stackato · Hermes project agents
   stackato projects | doctor | login [role] | register <project> <repo>
@@ -42,8 +45,11 @@ function doctor(projects) {
   for (const role of roles) {
     const name='stackato-'+role
     const ready=profileReady(role)
-    check(ready,name)
-    if(ready&&needsCopilotLogin(role)) missing.push(role)
+    if(!ready){check(false,name);continue}
+    const cfg=effective(role)
+    const state=credentialStatus(role)
+    check(true,[name,cfg.provider,cfg.model,cfg.effort,cfg.adaptive?'adaptive':'pinned',state].join(' · '))
+    if(state==='unauthenticated')missing.push(role)
   }
   for (const [id,{repo}] of Object.entries(projects)) {
     const ok=existsSync(join(repo,'.git')) && boards.some(b=>b.slug===board(id))
@@ -56,15 +62,20 @@ function doctor(projects) {
     check(test.status===0 && !existsSync(join(temp,'forbidden')),'Bubblewrap read-only workspace')
   } finally {rmSync(temp,{recursive:true})}
   console.log('Coding tasks: full Developer host access in a real Git worktree. --in-place selects your checkout.')
-  if(missing.length) console.log('WARN No local Copilot login detected for',missing.join(', '),'· stackato login')
+  if(missing.length) console.log('WARN No configured provider login detected for',missing.join(', '),'· stackato login')
   console.log('Local checks only. Model authorization and live inference are not tested.')
   if(errors) process.exitCode=1
 }
 
+function checkQuota(agents){
+  for(const role of new Set(agents)){
+    if(credentialStatus(role)==='rate-limited')throw Error('Quota exhausted for '+role+'. Retry manually after the reset.')
+  }
+}
 function dispatch(id) {
+  checkQuota(roles)
   if(!roles.every(profileReady)) throw Error('Stackato installation incomplete. Run the installer before dispatch.')
-  ensureGateway()
-  const result=JSON.parse(kanban(id,'dispatch','--max','1','--json'))
+  const result=dispatchBoard(id)
   if(result.spawned.length) for(const item of result.spawned) console.log('Dispatched',item.task_id,item.assignee)
   else console.log('No new worker started. Check board status and pending handoffs.')
 }
@@ -116,12 +127,7 @@ function main() {
     const card=rest[0]
     if(!/^t_[a-z0-9_-]+$/i.test(card)) throw Error('Specify a Hermes card ID.')
     const {task}=JSON.parse(kanban(id,'show',card,'--json'))
-    const workspace=realpathSync(task.workspace_path)
-    if(dirname(dirname(workspace))!==join(tasks,id) || basename(workspace)!=='repo' ||
-      json(join(dirname(workspace),'task.json')).workspace!==workspace) throw Error('Card has no assigned Stackato copy.')
-    const info=json(join(dirname(workspace),'task.json'))
-    if(info.id!==id) throw Error('Project mismatch.')
-    validateCheckout(info)
+    const info=assignment(id,task)
     if(action==='progress'){
       if(!info.cards?.[card]) throw Error('Unknown task card.')
       return console.log(JSON.stringify(progress(info,refresh(info,false)),null,2))
@@ -155,8 +161,8 @@ function main() {
     if(task.status!=='blocked') throw Error('Only blocked cards need resume. Use dispatch for pending work.')
     if(options.preview) return console.log('Would resume',id,card)
     if(!profileReady(task.assignee.replace(/^stackato-/,''))) throw Error('Install the assigned Stackato profile before resuming.')
-    resumeState(info,task)
-    console.log(kanban(id,'unblock',card))
+    checkQuota([task.assignee.replace(/^stackato-/,'')])
+    console.log(resume(info,task))
     if(!options['no-dispatch']) dispatch(id)
     return
   }
@@ -180,7 +186,9 @@ function main() {
   const base=options.base?resolveRevision(repo,options.base):head
   console.log(id,'→',board(id),'→',stages.join(' → '),write?'→ reviewer':'· read-only')
   if(routing) console.log('Permitted workflows:',routing.allowed.join(', '))
-  console.log('Input:',head,'· base:',base,options.working?'+ tracked edits':'')
+  const target=targetFor(repo,request)
+  if(target) console.log('Atlassian MCP · PR #'+target.prId+' · Git comparison verified at launch')
+  else console.log('Input:',head,'· base:',base,options.working?'+ tracked edits':'')
   if(live) console.log('Developer: full host permissions ·',options['in-place']?'current checkout '+repo:'Git worktree '+(options.branch||'on a new codex/ branch'),options.push?'· push approved commit to origin':'')
   else if(write) console.log('Developer: isolated snapshot')
   if(action==='onboard-project'){
@@ -195,10 +203,8 @@ function main() {
   }
   for(const role of [...stages,...(write?['reviewer']:[])])
     if(!profileReady(role)) throw Error('Run the Stackato installer first.')
-  const input=live?repository(id,repo,head,options):snapshot(id,repo,{...options,write})
-  const info={...input,action,request,cards:{},intent:routing||undefined}
-  console.log('Workspace:',checkout(info),info.branch||'')
-  createFlow(info,options.hold)
+  if(!options.hold) checkQuota(stages)
+  assign({id,action,request,routing,head,live,write,options})
   if(!options.hold&&!options['no-dispatch']) dispatch(id)
 }
 try {main()} catch(e) {console.error(e.message);process.exitCode=1}

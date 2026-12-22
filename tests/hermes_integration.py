@@ -17,6 +17,9 @@ RUNTIME[-1] = RUNTIME[-1].split("runpy.run_module")[0] + "exec(sys.stdin.read())
 PATHS=json.loads(subprocess.check_output(RUNTIME,input="import json; print(json.dumps(sys.path))",text=True))
 BOOT="import os,sys,runpy; sys.path[:]=" + repr(PATHS) + "; "
 RUNTIME[-1]=BOOT+"exec(sys.stdin.read())"
+# Only run adapter scripts in this isolated interpreter. The test drives workers
+# itself, so refuse the inline gateway bootstrap before it can launch a daemon.
+NATIVE_COMMAND=json.dumps([*RUNTIME[:-1], BOOT + "len(sys.argv)>1 or sys.exit(1); runpy.run_module('hermes_cli.main')"])
 
 WORKER = """
 from hermes_cli import kanban_db as kb
@@ -31,6 +34,9 @@ from hermes_cli.kanban_db_connect import connect
 conn=connect(db_path=db)
 task=kb.get_task(conn,tid)
 assert task.assignee==env['HERMES_PROFILE'],task
+assert task.provider_override=='openai-codex'
+assert task.model_override in ('gpt-6.2-sol','gpt-6.3-astra')
+assert task.reasoning_effort in ('medium','high','xhigh','max')
 if task.status=='blocked':
     assert kb.unblock_task(conn,tid)
 if task.status=='review':
@@ -84,11 +90,11 @@ else:
     build_parser(p.add_subparsers())
     sys.exit(kanban_command(p.parse_args(sys.argv[3:])))
 """
-    launcher.write_text("#!/bin/sh\nexec "+shlex.join(RUNTIME[:-1]+[wrapper])+' "$@"\n')
+    launcher.write_text("#!/bin/sh\nif [ \"$1\" = --print-runtime-command ]; then echo "+shlex.quote(NATIVE_COMMAND)+"; exit; fi\nexec "+shlex.join(RUNTIME[:-1]+[wrapper])+' "$@"\n')
     launcher.chmod(0o700)
     env["PATH"]=str(bin_dir)+":"+env["PATH"]
     # Keep this offline. A different model provider needs no catalog download.
-    install=dict(env,STACKATO_PROVIDER="openai",STACKATO_MODEL="gpt-4.1")
+    install=dict(env)
     def setup():
         subprocess.run(["node",src/"scripts/install.mjs"],cwd=src,env=install,check=True,stdout=subprocess.PIPE)
     setup()
@@ -97,6 +103,15 @@ else:
     before=cfg.read_bytes()
     setup()
     assert cfg.read_bytes()==before
+    import yaml
+    custom=yaml.safe_load(before)
+    custom['agent']['reasoning_effort']='low'
+    custom['model']['default']='gpt-6.3-astra'
+    custom['stackato']={'adaptive':False}
+    cfg.write_text(json.dumps(custom))
+    setup()
+    assert yaml.safe_load(cfg.read_text())==custom
+    cfg.write_bytes(before)
     for agent in (src/"agents").iterdir():
         installed=profiles/("stackato-"+agent.name)
         assert (installed/"SOUL.md").read_text().startswith((agent/"SOUL.md").read_text())
@@ -164,6 +179,28 @@ out=call('start',hold=True)
 assert out.get('held') and not out['write'],out
 assert out==call('start',hold=True)
 assert call('status',card=out['card'])['cards'][0]['status']=='blocked'
+# A web session has to match both the registered project and original user turn.
+import sqlite3
+from pathlib import Path
+db_path=Path.home()/".local/share/stackato/ui/workspace.db"
+db_path.parent.mkdir(exist_ok=True)
+with sqlite3.connect(db_path) as local:
+    local.executescript('''
+        CREATE TABLE conversations(id,session,project);
+        CREATE TABLE requests(id,conversation,wire,mode,stage,active,requested);
+        INSERT INTO conversations VALUES('chat','gui','hermes-style');
+        INSERT INTO requests VALUES('request','chat','hermes-style: Fix this','auto','confirm',1,0);
+    ''')
+    for sid in ("gui","unknown"):
+        invoke_hook('pre_llm_call',session_id=sid,turn_id='turn1',platform='desktop',user_message='hermes-style: Fix this')
+    assert 'error' in call('start',session='unknown')
+    assert call('projects',session='gui')['projects']==['hermes-style']
+    assert call('start',session='gui')['status']=='confirm'
+    assert local.execute('select stage,requested from requests').fetchone()==('confirm',1)
+    invoke_hook('pre_llm_call',session_id='gui',turn_id='turn2',platform='desktop',user_message='other: Fix this')
+    assert 'error' in call('start',session='gui',turn='turn2')
+local.close()
+db_path.unlink()
 print(out['card'])
 """
     intake=subprocess.check_output(RUNTIME,input=interactive,env=chat,text=True,cwd=home).strip().splitlines()[-1]
@@ -173,8 +210,15 @@ assert 'error' in call('kanban_complete',summary='Premature')
 ok(operation='route',workflow='investigate')
 ok('kanban_complete',summary='Routed read-only investigation.')
 """)
-    flow=cli("task","hermes-style","Fix the policy bug and push the reviewed changes","--hold","--branch","codex/test-policy")
-    root=re.search(r"Card: (\w+)",flow)[1]
+    def ui(*args):
+        return subprocess.check_output(["node",SOURCE/"tests/ui-delivery.mjs",*args],env=env,text=True,cwd=home)
+    if os.getenv("STACKATO_UI_INTEGRATION"):
+        created=json.loads(ui("start"))
+        root,branch=created["root"],created["branch"]
+    else:
+        branch="codex/test-policy"
+        flow=cli("task","hermes-style","Fix the policy bug and push the reviewed changes","--hold","--branch",branch)
+        root=re.search(r"Card: (\w+)",flow)[1]
     worker(root,"orchestrator","""
 assert ok(operation='context')['routing']['push']
 out=ok(operation='route',workflow='fix-bug')
@@ -202,7 +246,10 @@ ok(operation='checkpoint',note='Check the policy examples next.')
 ok('kanban_block',reason='Pause for restart test',kind='needs_input')
 assert 'error' in call(operation='context')
 """)
-    cli("resume-task","hermes-style",first,"--no-dispatch")
+    if os.getenv("STACKATO_UI_INTEGRATION"):
+        ui("resume",first)
+    else:
+        cli("resume-task","hermes-style",first,"--no-dispatch")
     worker(first,"analyst","""
 assert ok(operation='context')['checkpoints'][-1]['note']=='Check the policy examples next.'
 ok('kanban_complete',summary='Policy examples identified for the synthetic case.')
@@ -214,7 +261,7 @@ ok('kanban_complete',summary='Synthetic reproduction details for the next stage.
 """)
     worker(cards[-1],"developer","""
 ctx=ok(operation='context')
-assert ctx['shell']=='host' and ctx['autoPush'] and ctx['branch']=='codex/test-policy'
+assert ctx['shell']=='host' and ctx['autoPush'] and ctx['branch'].startswith('codex/')
 result=ok(operation='workspace',command='echo example > new-file && git add new-file && git commit -m example')
 assert result['status']==0,result
 assert 'error' in call('kanban_complete',summary='Self approval')
@@ -223,20 +270,22 @@ out=ok(operation='check',check='policy')
 assert out['receipt']['outcome']=='passed',out
 ok('kanban_request_review',reviewer='stackato-reviewer',summary='Added example and ran the policy tests.')
 """)
-    assert "codex/test-policy" not in git("-C",remote,"branch","--list")
+    assert branch not in git("-C",remote,"branch","--list")
     assert "new-file" in cli("diff","hermes-style",cards[-1])
     for _ in range(2):
         worker(cards[-1],"reviewer","""
 ok('kanban_request_changes',reason='Synthetic correction required.')
 """)
         worker(cards[-1],"developer","""
-assert ok(operation='context')['corrections']>0
+count=ok(operation='context')['corrections']
+assert count>0 and task.reasoning_effort==('xhigh' if count==1 else 'max')
 assert ok(operation='workspace',command='echo correction >> new-file && git commit -am correction')['status']==0
 assert 'error' in call('kanban_request_review',reviewer='stackato-reviewer',summary='Stale checks')
 ok(operation='check',check='policy')
 ok('kanban_request_review',reviewer='stackato-reviewer',summary='Correction ready.')
 """)
     worker(cards[-1],"reviewer","""
+assert task.reasoning_effort=='max'
 assert 'error' in call('kanban_request_changes',reason='Attempt third correction')
 evidence=dict(business='Synthetic example',documentation='No changed promises',implementation='New example file',consumers='No readers',verdict='approve')
 assert 'error' in call('kanban_complete',summary='Stale results',metadata=evidence)
@@ -250,7 +299,7 @@ ok('kanban_complete',summary='Independent checks passed for the example.',metada
     workspace=Path(cli("path","hermes-style",cards[-1]))
     report=json.loads(cli("evidence","hermes-style",cards[-1]))
     assert report.get("delivery",{}).get("status")=="pushed",report
-    assert git("-C",remote,"rev-parse","codex/test-policy")==report["approval"]["commit"]
+    assert git("-C",remote,"rev-parse",branch)==report["approval"]["commit"]
     assert git("-C",repo,"rev-parse","HEAD")==initial and not (repo/"new-file").exists()
     assert "Push: pushed" in cli("status","hermes-style",cards[-1])
     assert "Pushed" in cli("push","hermes-style",cards[-1])
@@ -264,7 +313,12 @@ assert 'error' in call(operation='route',workflow='fix-bug')
 ok(operation='propose',source='README.md',note='Check policy examples during onboarding.')
 ok('kanban_complete',summary='Reported verified delivery.')
 """)
+    if os.getenv("STACKATO_UI_INTEGRATION"):
+        ui("result",root)
     (workspace/"changed").write_text("untracked")
+    if os.getenv("STACKATO_UI_INTEGRATION"):
+        ui("stale",root)
+        print("UI → native Kanban → independently reviewed local Git delivery passed.",flush=True)
     evidence=json.loads(cli("evidence","hermes-style",cards[-1]))
     assert not evidence["approval"] and not evidence["results"]
     refused=subprocess.run(["node",str(CLI),"push","hermes-style",cards[-1]],env=env,capture_output=True,text=True)

@@ -1,0 +1,427 @@
+// Exercise the browser's SSE, refresh and consent paths without launching a real assignment.
+import { chromium } from 'playwright'
+import { createServer } from 'node:net'
+import { once } from 'node:events'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import assert from 'node:assert/strict'
+import { setTimeout as wait } from 'node:timers/promises'
+import { app } from '../apps/server/index.ts'
+import { Workspace } from '../apps/server/service.ts'
+import { ticket } from '../scripts/ui.mjs'
+import { codex, astra, sol, definition } from '../scripts/models.mjs'
+import { roles } from '../scripts/core.mjs'
+
+const dir = mkdtempSync(join(tmpdir(), 'stackato-ui-browser-'))
+const ws = new Workspace(dir)
+const history = []
+const launches = []
+const staff = roles.map((role) => ({
+  role,
+  ready: true,
+  auth: true,
+  skills: [],
+  adaptive: true,
+  ...definition(role),
+}))
+ws.agents = async () => staff
+const choices = []
+ws.gateway = async ({ action, id, text, provider, model, reasoning }, role, emit) => {
+  if (action === 'provider')
+    return { status: 'authenticated', provider: codex, inherited: true, models: [sol, astra] }
+  if (action === 'create') return { session: id }
+  if (action === 'health') return { version: 'fixture' }
+  if (action === 'history') return { messages: history }
+  assert.equal(action, 'submit')
+  choices.push([provider, model, reasoning])
+  history.push({ role: 'user', text, at: Date.now() })
+  await wait(300)
+  emit({ kind: 'delta', text: 'Streaming fixture' })
+  await wait(800)
+  history.push({ role: 'assistant', text: 'Finished preview', at: Date.now() })
+  return { outcome: 'completed' }
+}
+ws.run = async (job, data) => {
+  if (job === 'pullRequests') {
+    assert.equal(data.id, 'feed-monitor')
+    const id = data.page === 1 ? 39 : 40
+    return {
+      items: [
+        {
+          id,
+          title: 'Check timing ' + id,
+          author: 'QA fixture',
+          created: Date.now(),
+          source: 'fix',
+          destination: 'main',
+          url: 'https://bitbucket.org/team/project/pull-requests/' + id,
+        },
+      ],
+      nextPage: id === 39 ? 2 : null,
+    }
+  }
+  if (job === 'launch') {
+    launches.push(data)
+    return { card: 't_browser' }
+  }
+  assert.equal(job, 'details')
+  return {
+    workflow: 'fix-bug',
+    cards: [],
+    results: {},
+    files: [],
+    required: [],
+    commits: [],
+    checkpoints: [],
+  }
+}
+const probe = createServer()
+probe.listen(0, '127.0.0.1')
+await once(probe, 'listening')
+const { port } = probe.address()
+await new Promise((resolve) => probe.close(resolve))
+const api = app(ws, port)
+await api.listen({ port, host: '127.0.0.1' })
+const browser = await chromium.launch({ channel: 'chrome', headless: true })
+try {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 800 } })
+  page.setDefaultTimeout(7500)
+  const errors = []
+  page.on('pageerror', (err) => errors.push(err.message))
+  await page.goto(ticket().replace(':41768', ':' + port))
+  await page.getByText('Hermes connected').waitFor()
+  const input = page.getByLabel('Request', { exact: true })
+  assert.equal(await page.getByText('Select PR', { exact: true }).count(), 0)
+  await page.getByRole('button', { name: /Investigate a bug/ }).click()
+  assert.equal(await page.getByRole('dialog').count(), 0)
+  await input.clear()
+  await page.getByRole('button', { name: /Review code/ }).click()
+  await page.getByText('Check timing 39', { exact: false }).waitFor()
+  await page.getByRole('button', { name: 'Load more' }).click()
+  await page.locator('.pr-item').nth(1).waitFor()
+  await page.locator('.modal').screenshot({ path: '/tmp/stackato-pr-picker.png' })
+  await page.getByLabel('Search pull requests').fill('#40')
+  await page.getByRole('button', { name: /Check timing 40/ }).click()
+  assert.match(await input.inputValue(), /Review this pull request/)
+  assert.equal(launches.length + history.length, 0)
+  const projectButton = (name) => page.locator('.sidebar').getByRole('button', { name, exact: true })
+  await projectButton('Vivai VA').click()
+  assert.equal(await page.getByLabel('Remove pull request').count(), 0)
+  let access = false
+  let attempts = 0
+  await page.route('**/api/projects/vivai-va/pull-requests*', (route) =>
+    route.fulfill(
+      access
+        ? { json: { items: [], nextPage: null } }
+        : { status: 400, json: { error: 'Missing repository access' } },
+    ),
+  )
+  const challenge = 'https://auth.atlassian.com/authorize?fixture=1'
+  await page
+    .context()
+    .route(challenge, (route) => route.fulfill({ contentType: 'text/html', body: 'Consent fixture' }))
+  await page.route('**/api/integrations/atlassian/login', (route) => {
+    assert.deepEqual(route.request().postDataJSON(), { project: 'vivai-va' })
+    return route.fulfill({ json: { state: 'waiting', authorize: challenge } })
+  })
+  await page.route('**/api/integrations/atlassian', (route) => {
+    if (++attempts === 1)
+      return route.fulfill({
+        json: {
+          state: 'error',
+          error: 'Signed in. Bitbucket returned 404. Your previous connection is unchanged.',
+        },
+      })
+    access = true
+    return route.fulfill({ json: { state: 'connected' } })
+  })
+  await page.getByRole('button', { name: /Review code/ }).click()
+  await page.getByText('Missing repository access').waitFor()
+  const tabOpened = page.context().waitForEvent('page', { timeout: 7000 })
+  const initialUrl = page.url()
+  await page.getByText('Sign in to Atlassian', { exact: true }).click()
+  const consent = await tabOpened
+  await consent.getByText('Consent fixture').waitFor({ timeout: 5000 })
+  assert.equal(consent.url(), challenge)
+  assert.equal(await consent.evaluate(() => window.opener === null), true)
+  assert.equal(page.url(), initialUrl)
+  await consent.close()
+  await page.getByText(/Signed in. Bitbucket returned 404/).waitFor()
+  assert.equal(await page.getByText('Missing repository access').count(), 0)
+  const secondTab = page.context().waitForEvent('page', { timeout: 7000 })
+  await page.getByText('Sign in to Atlassian', { exact: true }).click()
+  const retryConsent = await secondTab
+  await retryConsent.getByText('Consent fixture').waitFor({ timeout: 5000 })
+  await retryConsent.close()
+  await page.bringToFront()
+  await page.getByText('No open pull requests in this repository.').waitFor()
+  await page.getByText('Review local changes', { exact: true }).click()
+  assert.match(await input.inputValue(), /Review the latest changes/)
+  await projectButton('FXFeedMonitor').click()
+  await input.fill('Verifică logica.')
+  await page.getByRole('button', { name: /Review code/ }).click()
+  await page.getByRole('button', { name: /Check timing 39/ }).click()
+  assert.equal(await input.inputValue(), 'Verifică logica.')
+  await page.getByText('Read-only review').waitFor()
+  await page.getByLabel('Remove pull request').click()
+  assert.equal(await input.inputValue(), 'Verifică logica.')
+  await page.getByRole('button', { name: /Review code/ }).click()
+  await page.getByRole('button', { name: /Check timing 39/ }).click()
+  const sent = []
+  const intercept = async (route) => {
+    if (route.request().method() !== 'POST') return route.continue()
+    if (route.request().url().endsWith('/messages')) {
+      sent.push(route.request().postDataJSON().text)
+      return route.fulfill({ status: 400, json: { error: 'Stopped before submission' } })
+    }
+    return route.fulfill({ json: {} })
+  }
+  await page.route('**/api/conversations', intercept)
+  await page.route('**/api/conversations/*/messages', intercept)
+  await page.route('**/api/projects/*/preview', intercept)
+  await input.press('Enter')
+  await page.getByText('Stopped before submission').waitFor()
+  assert.deepEqual(sent, ['Verifică logica.\nhttps://bitbucket.org/team/project/pull-requests/39'])
+  await page.unrouteAll()
+  await page.getByText('New request', { exact: true }).click()
+  await input.fill('Repară eroarea de confirmare a alertelor și fă push după review.')
+  await input.press('Enter')
+  await page.getByText('Streaming fixture', { exact: false }).waitFor()
+  await page.reload()
+  await page.getByText('Finished preview').waitFor()
+  const confirm = page.getByRole('button', { name: 'Confirm implementation' })
+  assert.equal(await confirm.isDisabled(), true)
+  assert.equal(launches.length, 0)
+  await page.getByText(/Allow push to origin/).click()
+  await confirm.click()
+  await page.getByText('View assignment').waitFor()
+  await page.reload()
+  await page.getByText('View assignment').waitFor()
+  assert.equal(launches.length, 1)
+  assert.equal(launches[0].preview.push, true)
+  await page.getByLabel('Routing mode').selectOption('chat')
+  await input.fill('Explain this result.')
+  await input.press('Enter')
+  await page.getByText('Finished preview').nth(1).waitFor()
+  assert.deepEqual(choices, [
+    [codex, astra, 'xhigh'],
+    [codex, sol, 'medium'],
+  ])
+  assert.ok(!('chatModel' in launches[0].preview))
+  assert.equal(history.length, 4)
+  assert.equal(launches.length, 1)
+  const saved = ws.one('SELECT id FROM conversations')
+  const followUp = 'the PR is updated, please perform a code review again'
+  await page.getByLabel('Routing mode').selectOption('auto')
+  await input.fill(followUp)
+  await page.getByRole('button', { name: 'Choose PR', exact: true }).click()
+  await page.getByRole('button', { name: /Check timing 39/ }).click()
+  assert.equal(await input.inputValue(), followUp)
+  await page.getByLabel('Remove pull request').click()
+  await input.clear()
+  await page.route('**/api/projects/feed-monitor/preview', (route) => {
+    assert.deepEqual(route.request().postDataJSON(), { text: followUp, conversation: saved.id, mode: 'auto' })
+    return route.fulfill({ json: { suggested: 'review-change', target: { prId: 39 }, write: false } })
+  })
+  await input.fill(followUp)
+  await page.getByText(/Atlassian MCP · PR #39 · Latest revision/).waitFor()
+  await page.unrouteAll()
+  assert.equal(launches.length, 1)
+  for (let i = 0; i < 7; i++) {
+    const id = crypto.randomUUID()
+    ws.sql(
+      'INSERT INTO conversations VALUES(?,?,?,?,?)',
+      id,
+      id,
+      i === 6 ? 'vivai-va' : 'feed-monitor',
+      'Saved conversation ' + i,
+      Date.now() - 60000 * (i + 1),
+    )
+  }
+  await page.reload()
+  const chatRows = page.locator('.sidebar .conversation-link')
+  await chatRows.nth(6).waitFor()
+  assert.equal(await chatRows.count(), 7)
+  await page.locator('.sidebar .remove-chat').first().click()
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  assert.equal(await chatRows.count(), 7)
+  await page.getByRole('button', { name: 'All conversations' }).click()
+  const library = page.getByRole('dialog', { name: 'Conversation history' })
+  assert.equal(await library.locator('.conversation-link').count(), 8)
+  await library.getByLabel('Filter by project').selectOption('vivai-va')
+  assert.equal(await library.locator('.conversation-link').count(), 1)
+  await library.getByLabel('Filter by project').selectOption('')
+  await library.getByLabel('Search conversations').fill('Explain this result')
+  assert.equal(await library.locator('.conversation-link').count(), 1)
+  await library.locator('.remove-chat').click()
+  await page.getByRole('button', { name: 'Remove conversation', exact: true }).click()
+  await library.getByText('No matching conversations.').waitFor()
+  await page.reload()
+  await page.getByText('What can I help with?').waitFor()
+  assert.equal(ws.one('SELECT count(*) AS n FROM requests WHERE conversation=?', saved.id).n, 2)
+  await page.keyboard.press('Control+k')
+  await library.getByRole('button', { name: 'Removed', exact: true }).click()
+  await library.getByRole('button', { name: 'Restore', exact: true }).click()
+  await library.getByText('Conversation restored to its project.').waitFor()
+  await library.getByRole('button', { name: 'All conversations' }).click()
+  await library.screenshot({ path: '/tmp/stackato-history-fixture.png' })
+  await library.locator('.conversation-link').first().click()
+  await page.locator('.message.user').first().waitFor()
+  assert.equal(await page.locator('.message').count(), 4)
+  await page.getByRole('button', { name: 'Latest', exact: true }).click()
+  await page.getByRole('button', { name: 'Messages', exact: true }).click()
+  await page.locator('.sidebar').screenshot({ path: '/tmp/stackato-chats-fixture.png' })
+  assert.equal(launches.length, 1)
+  console.log('History, filtering, removal, reload and transcript restoration passed.')
+  const started = Date.now() - 1200000
+  let live = true
+  let count = 1234
+  const posted = []
+  const at = Date.UTC(2026, 11, 22, 14, 38)
+  ws.run = async (job, data) => {
+    if (job === 'comment') {
+      posted.push(data.finding)
+      return { commentId: 100 }
+    }
+    assert.equal(job, 'details')
+    return {
+      workflow: 'review-change',
+      cards: [
+        {
+          id: data.key,
+          card: 't_browser',
+          role: 'reviewer',
+          created: at - 18000,
+          model: astra,
+          effort: 'xhigh',
+          started: live ? started : at - 10000,
+          ended: live ? undefined : at,
+          status: live ? 'running' : 'done',
+        },
+      ],
+      models: [
+        {
+          role: 'reviewer',
+          model: astra,
+          effort: 'xhigh',
+          card: 't_browser',
+          run: 1,
+          at: new Date(live ? started : at - 10000).toISOString(),
+          ended: live ? undefined : at,
+          duration: 10,
+          tokens: count,
+          inputTokens: 1200,
+          outputTokens: count - 1200,
+          tools: 15,
+          calls: 7,
+          compactions: 1,
+          cacheRead: 3100,
+          cacheWrite: 0,
+          reasoningTokens: 14,
+          heartbeat: Date.now() - 2000,
+          events: [
+            {
+              at: started + 200000,
+              kind: 'progress',
+              text: 'Confirmed the timing regression in the alert pipeline.',
+            },
+            { at: started + 480000, kind: 'check', text: 'Diagnostics passed · 10 tests selected' },
+            { at: started + 600000, kind: 'tool', text: 'Workspace command completed', count: 4 },
+          ],
+        },
+      ],
+      head: '12345678',
+      results: {},
+      files: ['path.md'],
+      required: [],
+      commits: [],
+      checkpoints: [{ at: new Date(at).toISOString(), role: 'reviewer', note: 'Fixture note' }],
+      comparison: {
+        url: 'https://bitbucket.org/fixture/test/pull-requests/1',
+        prId: 1,
+        source: 'example',
+        destination: 'main',
+      },
+      review: live
+        ? undefined
+        : {
+            at,
+            reported: at + 1000,
+            verdict: 'changes-required',
+            current: true,
+            checks: ['Passed'],
+            limits: [],
+            evidence: [],
+            findings: ['a', 'b'].map((k, i) => ({
+              id: k.repeat(64),
+              location: 'path.md:10',
+              severity: 'medium',
+              related: [],
+              problem: 'Example problem',
+              title: 'Finding ' + (i + 1),
+              fix: 'Proposed fix',
+              eligible: true,
+              body: 'Example comment ' + (i + 1),
+              posted: posted.includes(k.repeat(64)) ? 100 : undefined,
+            })),
+          },
+    }
+  }
+  await page.reload()
+  await page.getByRole('button', { name: 'View assignment' }).click()
+  const run = page.locator('.run-activity').first()
+  await run.getByText('1,234 tokens').waitFor()
+  await run.getByText(/Heartbeat .* ago/).waitFor()
+  await run.getByText(/Workspace command completed × 4 · 10m/).waitFor()
+  await run.getByText('Activity & usage', { exact: false }).click()
+  await run.getByText(/Confirmed the timing regression/).waitFor()
+  await run.screenshot({ path: '/tmp/stackato-live-run.png' })
+  count = 2345
+  await run.getByText('2,345 tokens').waitFor({ timeout: 11000 })
+  assert.equal(await run.getByText(/Confirmed the timing regression/).isVisible(), true)
+  live = false
+  await page.reload()
+  const review = page.getByRole('region', { name: 'Review findings' })
+  await review.getByText('Changes required').waitFor()
+  assert.equal(await review.locator('article').count(), 2)
+  assert.ok((await page.locator('.message time').count()) >= 4)
+  assert.equal(
+    await review.getByText(/^Created ·/).getAttribute('datetime'),
+    new Date(at - 18000).toISOString(),
+  )
+  assert.equal(await review.getByText(/^Reviewed ·/).getAttribute('datetime'), new Date(at).toISOString())
+  assert.equal(
+    await review.getByText(/^Final report ·/).getAttribute('datetime'),
+    new Date(at + 1000).toISOString(),
+  )
+  const preview = review.getByRole('button', { name: 'Preview comments' })
+  await preview.click()
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  assert.deepEqual(posted, [])
+  await preview.click()
+  await page.getByRole('checkbox').nth(1).uncheck()
+  await page.getByRole('button', { name: 'Post 1 comment', exact: true }).click()
+  await review.getByText('Posted to Bitbucket').waitFor()
+  await page.reload()
+  await review.getByText('Posted to Bitbucket').waitFor()
+  assert.deepEqual(posted, ['a'.repeat(64)])
+  await page.getByRole('button', { name: 'View assignment' }).click()
+  await page.getByText('Agent activity · 1 assignments').click()
+  await page
+    .getByText(/Started ·/)
+    .first()
+    .waitFor()
+  await page.getByText('Work notes · 1').click()
+  await page.getByText('Fixture note').waitFor()
+  console.log(
+    'Review presentation, local timestamps, confirmation, cancellation, selection and persisted receipt passed.',
+  )
+  assert.deepEqual(errors, [])
+  console.log('Streaming, reload, separate push consent and follow-up passed.')
+} finally {
+  await browser.close()
+  await api.close()
+  ws.db.close()
+  rmSync(dir, { recursive: true, force: true })
+}

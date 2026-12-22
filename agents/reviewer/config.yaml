@@ -1,6 +1,6 @@
 model:
-  provider: copilot
-  default: gpt-4.1
+  provider: openai-codex
+  default: gpt-6.3-astra
 tools:
   tool_search:
     enabled: 'off'
@@ -11,7 +11,10 @@ platform_toolsets:
   - skills
   - stackato
   - no_mcp
+auth:
+  adopt_external_logins: false
 agent:
+  reasoning_effort: xhigh
   disabled_toolsets:
   - file
   - terminal
@@ -33,5 +36,4 @@ skills:
 plugins:
   enabled:
   - stackato-guard
-  - github-copilot
 mcp_servers: {}

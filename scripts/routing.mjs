@@ -1,16 +1,21 @@
+import {hasPullRequest} from './review.mjs'
 import {basename} from 'node:path'
 const normalize=text=>text.toLowerCase().normalize('NFD').replace(/\p{M}/gu,'').trim()
 const names=(id,project)=>[id,basename(project.repo)].filter(name=>/^[\w-]+$/.test(name))
   .map(name=>new RegExp('(?<![\\w-])'+normalize(name)+'(?![\\w-])','gi'))
 
+export function mentioned(projects,message){
+  return Object.keys(projects).filter(id=>names(id,projects[id]).some(re=>re.test(normalize(message))))
+}
 export function identify(projects,message){
-  const matches=Object.keys(projects).filter(id=>names(id,projects[id]).some(re=>re.test(normalize(message))))
+  const matches=mentioned(projects,message)
   if(matches.length!==1) throw Error('Name exactly one registered project in your request.')
   return matches[0]
 }
 
 export function intent(id,project,request){
-  let text=normalize(request)
+  const pr=hasPullRequest(request)
+  let text=normalize(request.replace(/https:\/\/bitbucket\.org\/\S+/gi,' '))
   for(const name of names(id,project)) text=text.replace(name,' ')
   const clauses=text.split(/[,;.!\n]|\b(?:and then|and|then|si apoi|si|apoi)\b/)
     .map(s=>s.trim().replace(/^(?:(?:please|te rog|vreau sa|sa|in|for|pentru|pe|dupa review)\b|[\s:-])+/,''))
@@ -32,5 +37,6 @@ export function intent(id,project,request){
   else if(/pipeline|deploy|diagnos|diagnost|infrastructure|build/.test(text)) suggested='diagnose'
   const allowed=write?['fix-bug','implement-feature','build']:
     ['investigate','requirements','design','diagnose','plan-task','verify-change','review-change']
+  if(pr&&!write) return {suggested:'review-change',allowed:['review-change'],write:false,push:false}
   return {suggested,allowed,write,push}
 }

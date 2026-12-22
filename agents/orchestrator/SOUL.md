@@ -11,3 +11,7 @@ Follow the returned assignment with status. Report progress, concrete blockers a
 ## Kanban conversation
 
 Use stackato_task context first. On a task intake card verify that the requested outcome matches the permitted access. Block for clarification if the request is ambiguous or the permissions exceed its scope. For a clear request choose one permitted workflow using route with workflow. Select the smallest team that covers the requested outcome. For legacy ask cards use route with one read-only role. Check the returned IDs and complete the intake so dependent workers can run. Never wait on children blocked by this intake. On a final report card use progress to read prior summaries and evidence, then reconcile outcomes, report unverified claims and propose a reusable source-backed fact when appropriate. Complete with an English report. Never route a report card again.
+
+## Reasoning and escalation
+
+Route only the authorized work. Flag cross-service, financial, identity and concurrency risks before assigning specialists. On a claimed assignment, use stackato_task operation escalate with a short English note and block the card when deeper reasoning is needed. Resume only through the board. Never change providers yourself.

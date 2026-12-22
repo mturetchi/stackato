@@ -4,6 +4,10 @@ Talk to the Orchestrator in English or Romanian. Name one project and describe t
 
 ## Start here
 
+Open **Stackato** from the Linux desktop or application menu. Choose **Set up agents**, sign in to OpenAI once for the team, and select a repository. Send a question or a task in English or Romanian. The [workspace guide](docs/UI.md) covers installation, permissions, review and recovery.
+
+### Terminal entry points
+
 After [installation and sign-in](#installation-and-additional-repositories), open the Orchestrator from any directory.
 
 ```bash
@@ -26,7 +30,7 @@ Remove `--preview` to submit work. `--hold` creates a blocked intake with no inf
 
 The launcher recognizes common imperative requests in both languages. Questions, examples and unrecognized implementation wording default to read-only access. Use a direct command for exact control. Use explicit Git push language or `--push` on implementation tasks. Check the preview for both permissions. Prompt text from files, model-supplied tool arguments and project memory cannot grant delivery. The original request is preserved as user input. Agents write assignments, handoffs, durable notes and reports in English.
 
-**Model access.** New distributions use the Copilot provider with `gpt-4.1`. Dispatch sends prompts, project context and selected tool output to the configured provider. Use it only for approved projects. Use host access only for trusted code and tasks.
+**Model access.** The eight distributions use `openai-codex` with [role-specific Sol and Astra defaults](docs/MODELS.md). Dispatch sends prompts, project context and selected tool output to the configured provider. Use it only for approved projects. Use host access only for trusted code and tasks.
 
 ## Direct specialist commands
 
@@ -150,11 +154,12 @@ Offline snapshot mode uses Git archive and a private Git index as a comparison b
 
 ## Installation and additional repositories
 
-The Linux launcher requires Node.js 20+, Git, tar, Bubblewrap at `/usr/bin/bwrap`, and Hermes CLI on PATH. The installer also requires Python 3 with PyYAML. This build targets Hermes 1.0.8 and uses the standard Hermes home. Make sure the local user bin directory is on PATH.
+The desktop application and full test suite require Node.js 24+ and the packages installed by `npm ci`. The CLI alone requires Node.js 20+, Git, tar, Bubblewrap at `/usr/bin/bwrap`, and Hermes CLI on PATH. The installer also requires Python 3 with PyYAML. This build targets Hermes 1.0.8 and uses the standard Hermes home. Make sure the local user bin directory is on PATH.
 
 ```bash
 node scripts/install.mjs
 stackato login
+npm ci
 node --test tests/*.test.mjs
 STACKATO_PILOT=1 node --test tests/pilot.test.mjs
 python3 tests/hermes_integration.py
@@ -166,7 +171,7 @@ The pilot and integration checks require the six sibling repositories and an ins
 
 Each [agent](agents/) has a `SOUL.md`, a native `distribution.yaml`, a `config.yaml` and a `skills.txt` selection. The installer appends [the shared operating policy](policies/worker.md), packages the selected files from twelve shared skills and installs [the guard plugin](plugins/stackato-guard/) with machine-specific paths. The Reviewer also receives Hermes’ bundled review lifecycle when available. Hermes exposes installed agents as profiles. Rerun the installer to update managed homes. It preserves local configuration changes and refuses unrelated homes with matching names. Keep credentials outside Git.
 
-Hermes 1.0.8 provides Copilot through the separate `github-copilot` plugin. The installer uses the Hermes plugin catalog when it is missing. A GitHub CLI login alone is insufficient for a multiplexed gateway. Run `stackato login` in a terminal for dedicated Copilot sign-ins or `stackato login reviewer` for one agent. Each sign-in uses `hermes -p stackato-ROLE auth add copilot`. New installations can set both `STACKATO_PROVIDER` and `STACKATO_MODEL` before setup to use a different provider. Use that provider’s Hermes sign-in flow in each home. `stackato doctor` checks the installation locally. Verify live access with a synthetic prompt before dispatching project work.
+For shared ChatGPT subscription access, use **Settings → Sign in with OpenAI** or run `stackato login` once. The eight installed profiles inherit the default Hermes credential pool. Automatic adoption of the separate Codex app login is disabled in Stackato profiles. `stackato doctor` checks local configuration and credential presence. Use **Test connection** or **Compare Sol and Astra** to verify inference. See the [model guide](docs/MODELS.md) for override, quota and migration behavior.
 
 Local files are under `~/.local/share/stackato`. The private registry is `projects.json`, and task workspaces or in-place assignment directories are under `tasks/<project>/<run>/repo`. Hermes keeps profiles under `~/.hermes/profiles/stackato-*`. Keep this checkout available because the launcher and local worker use it at runtime.
 

@@ -10,7 +10,7 @@ On December 22, 2026 the upgrade from Hermes 0.22.5 to 1.0.8 was verified agains
 | Kanban and memory | Separate worker processes resumed a checkpoint after a blocked run. Invalid claims, cross-project workspace access, missing evidence and stale approvals failed. All six repositories passed read-only review access and onboarding checks. |
 | Delivery | A disposable Git worktree produced real commits. Two corrections went back to Developer. A third was refused. The Reviewer independently ran the policy suite and approved the exact commit pushed to a local bare remote. The Orchestrator read the handoff and delivery receipt before completing its report. |
 | Regression | The actual FXFeedMonitor documentation check and eight shadow-policy tests passed on the test copy. The synthetic early-confirmation change failed the fractional-second boundary case. |
-| Live model | With temporary authentication the Orchestrator used Copilot `gpt-4.1` to call the project-list tool and correctly reported six projects. Copilot rejected the earlier `gpt-6.1-sol` model. The smoke test sent no source code. Persistent sign-in is separate. |
+| Historical Copilot check before migration | With temporary authentication the Orchestrator used Copilot `gpt-4.1` to call the project-list tool and correctly reported six projects. Copilot rejected the earlier `gpt-6.1-sol` model. The smoke test sent no source code. Persistent sign-in is separate. |
 | Gateway | Verified the local session gateway and embedded Kanban dispatcher. A full gateway showed a Telegram polling conflict. The session gateway leaves messaging adapters asleep. |
 
 Run the commands in [the setup guide](../README.md#installation-and-additional-repositories) to repeat the automated checks. The pilot-enabled Node run passed all 16 tests. The workflow integration test uses scripted tool calls. It measures the enforcement and handoff behavior independently of model judgment. A live multi-agent implementation and a real external push were outside this test.
@@ -39,3 +39,12 @@ The December 22, 2026 run used the installed Hermes runtime, temporary boards, c
 - Open read-only review assignments on all six projects with no publishing, model dispatch or changes to their working trees.
 
 Use the [installation and validation commands](../README.md#installation-and-additional-repositories) to repeat Stackato tests. The application results above also include direct runs of the registered checks. The Stackato test suite does not require every application suite to be green.
+
+
+## Codex migration checks
+
+The pilot-enabled suite passed 25 tests, including a quota pause followed by an explicit retry without duplicate delivery. All eight installed Hermes profiles invoked their permitted probe through the sessions-only gateway with a loopback model fixture. An isolated home exercised device grant storage, replacement, eight inherited pools, unverified catalogs and exhausted quota with synthetic responses.
+
+The integration suite verified model selection on native Kanban assignments, Developer corrections and critical Reviewer handoffs. It also covered all six onboarding workflows and pushed the approved candidate to a disposable local bare remote.
+
+On 22 December 2026, all eight profiles passed live connection and tool checks through shared OpenAI Codex access. The [live comparison](MODELS.md#benchmark-report) then passed all 16 synthetic cases. The disposable delivery test used scripted workers. The comparison measured individual agents on bounded tasks.

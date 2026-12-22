@@ -1,8 +1,11 @@
+import {modelFor,pinModel} from './models.mjs'
+import {reportFor,reviewHandoff} from '../packages/core/reports.mjs'
+import {homedir} from 'node:os'
 // Invoked only by the profile plugin with a verified live actor, never by the model.
 import {readFileSync,realpathSync,lstatSync} from 'node:fs'
 import {join,dirname} from 'node:path'
 import {checkout,hostCommand} from './repository.mjs'
-import {git,json,roles,save} from './core.mjs'
+import {board,git,json,roles,save} from './core.mjs'
 import {context,suggest,safeText,onboard} from './memory.mjs'
 import {required,verify,gate} from './verification.mjs'
 import {progress,route,file,event,addCard,refresh,selectSkills,deliver} from './workflows.mjs'
@@ -16,11 +19,15 @@ function transition(info,state,actor,name,args){
     gate(info,state,actor)
     if(info.push&&(git(checkout(info),'rev-parse','HEAD')===info.head||git(checkout(info),'status','--porcelain')))
       throw Error('Commit the requested changes and leave a clean tree before requesting push review.')
+    const components=info.checkout?git(checkout(info),'diff','--name-only',info.head,'--').split('\n'):[]
+    const risk=state.corrections?'Candidate returned after corrections':state.escalations?.[card]
+    pinModel(info,card,modelFor({...info,components},'reviewer',risk),run)
     state.handoff={card,run,fingerprint:state.fingerprint}
   }
   if(name==='kanban_request_changes'){
     if(role!=='reviewer'||info.cards[card]!=='developer'||state.corrections>=2)
       throw Error('Cannot return this card. Block with the remaining defect.')
+    pinModel(info,card,modelFor(info,'developer',state.corrections?'Repeated review failures':''),run)
   }
   if(name!=='kanban_complete') return
   if(role==='developer') throw Error('Developer cannot complete an implementation. Request review.')
@@ -41,6 +48,16 @@ function transition(info,state,actor,name,args){
   for(const key of ['business','documentation','implementation','consumers']){
     if(!evidence[key]) throw Error('Provide review evidence for '+key)
     safeText(evidence[key])
+  }
+  if(info.comparison){
+    if(evidence.revision!==info.head||evidence.base!==info.baseline||evidence.comparison_sha256!==info.comparison.sha256||evidence.fingerprint!==state.fingerprint)
+      throw Error('Use context revision, baseline, comparison.sha256 and fingerprint as revision, base, comparison_sha256 and fingerprint.')
+    if(!Array.isArray(evidence.findings)||(evidence.verdict==='changes-required'&&!evidence.findings.length))
+      throw Error('Include a findings array. Changes required needs at least one finding.')
+    for(const item of evidence.findings){
+      if(!/^.+:[1-9]\d*(?:[-–]\d+)?$/.test(item?.location)||!['critical','high','medium','low','info'].includes(item?.severity))throw Error('Use path:line and critical, high, medium, low or info severity for each finding.')
+      for(const field of ['title','location','finding','suggestion'])safeText(item[field])
+    }
   }
   delete state.pending
   if(evidence.verdict==='changes-required'&&!info.write) return
@@ -83,6 +100,7 @@ function perform({id,root,actor,kind,name,args,rg}){
   else if(kind==='after') landed(info,state,actor,name)
   else if(name==='context'){
     result={...context({...info,workspace:checkout(info)}),project:id,revision:info.head,action:info.workflow||info.action,
+      comparison:info.comparison,untrustedPR:info.reviewContext,baseline:info.baseline,
       stage:role==='orchestrator'?(info.report===card?'report':'intake'):'specialist',
       routing:role==='orchestrator'?info.intent:undefined,skills:selectSkills(info,role),
       mode:info.mode||'snapshot',branch:info.branch,autoPush:!!info.push,
@@ -90,10 +108,24 @@ function perform({id,root,actor,kind,name,args,rg}){
       fingerprint:state.fingerprint,required:required(id),results:state.results,checkpoints:state.checkpoints.slice(-8),
       restricted:state.restricted,corrections:state.corrections}
     if(info.action==='onboard-project'&&role==='architect') result.discovery=onboard(id,info.head,true)
+  }else if(name==='escalate'){
+    const why=safeText(args.note)
+    const choice=modelFor(info,role,why)
+    if(!info.models?.[card]||choice.model===info.models[card].model&&choice.effort===info.models[card].effort)
+       throw Error('Already at selected limit or pinned. Block with a concise explanation.')
+    pinModel(info,card,choice,run)
+    state.escalations??={}
+    state.escalations[card]=why
+    result={next:choice,action:'Block the current card for manual resume.'}
   }else if(name==='checkpoint'){
     state.checkpoints.push({...actor,at:new Date().toISOString(),fingerprint:state.fingerprint,note:safeText(args.note)})
   }else if(name==='progress'&&role==='orchestrator'){
     result=progress(info,state)
+    if(info.report===card&&info.comparison){
+      const db=join(homedir(),'.hermes/kanban/boards',board(info.id),'kanban.db')
+      const review=reviewHandoff(reportFor(info,state,result.cards,db))
+      if(review) result={independentReview:review,...result}
+    }
     if(info.report===card) state.reportRead=run
   }else if(name==='route'&&role==='orchestrator'&&info.action==='task'){
     state.routed=route(info,card,args.workflow)
@@ -112,6 +144,7 @@ function perform({id,root,actor,kind,name,args,rg}){
     save(path,state)
     result=writable&&info.checkout?hostCommand(info,args.command,rg):
       sandbox(checkout(info),writable,args.command,info.nuget,rg,info.checkout)
+    event(info,'workspace.finished',{...actor,status:result.status})
     if(writable){
       state=refresh(info)
       if(state.restricted) result.warning='Protected migration changed. Restore it before handoff.'
@@ -124,6 +157,16 @@ function perform({id,root,actor,kind,name,args,rg}){
     result=verify(info,args.check,actor)
     state.results[args.check]=result.receipt
     event(info,'tests.afterRun',result.receipt)
+    state.failedChecks??={}
+    state.failedChecks[card]=result.receipt.outcome==='passed'?0:(state.failedChecks[card]||0)+1
+    if(state.failedChecks[card]===2){
+      const why='Repeated verification failures'
+      const choice=modelFor(info,role,why)
+      if(info.models?.[card]&&(choice.model!==info.models[card].model||choice.effort!==info.models[card].effort)){
+        pinModel(info,card,choice,run)
+        result.escalation='Deeper reasoning selected for the next run. Block and request manual resume.'
+      }
+    }
   }else throw Error('Unknown operation.')
   save(path,state)
   return result

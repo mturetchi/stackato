@@ -1,0 +1,51 @@
+{
+  "name": "stackato-workspace",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsc --noEmit && vite build apps/web",
+    "start": "node scripts/ui.mjs",
+    "dev": "npm run build && node scripts/ui.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "install:desktop": "node scripts/install-desktop.mjs",
+    "serve": "node apps/server/index.ts",
+    "test:browser": "node tests/browser-smoke.mjs && node tests/conversation-smoke.mjs",
+    "test:gateway": "node tests/gateway-smoke.mjs",
+    "test:integration": "STACKATO_UI_INTEGRATION=1 python3 tests/hermes_integration.py",
+    "benchmark": "node scripts/benchmark.mjs",
+    "test:auth": "python3 tests/codex-auth.py"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.6",
+    "@fastify/static": "^11.0.0",
+    "@fontsource-variable/inter": "^5.3.2",
+    "@radix-ui/react-dialog": "^1.3.6",
+    "@radix-ui/react-slot": "^1.5.4",
+    "@tanstack/react-query": "^5.108.9",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "fastify": "^5.12.10",
+    "lucide-react": "^1.95.0",
+    "monaco-editor": "^0.58.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "tailwind-merge": "^3.7.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "playwright": "^1.66.1",
+    "prettier": "^3.10.3",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5"
+  }
+}

@@ -1,0 +1,99 @@
+# Stackato desktop workspace
+
+Launch **Stackato** from the Linux application menu or desktop. It opens a local page in the default browser. The launcher starts the server when needed and passes a short-lived sign-in link. Reopen the launcher if your browser loses its session.
+
+## Connect the team
+
+1. Select **Set up agents**. Check the Hermes version, gateway connection and installed agent count in **Settings**. Use **Explore projects** to check the registered repositories and boards.
+2. Select **Sign in with OpenAI** and **Open OpenAI**. Enter the private code on OpenAI’s device page and approve sign-in. If the code expires, start a new sign-in. Hermes saves the login once in its default credential pool. Other local profiles that inherit this pool can also use the login.
+3. Choose an agent and **Test connection** to verify its configured model and the role-specific probe tool. **Authenticated** indicates a live catalog response. A verification timestamp indicates a successful synthetic inference.
+4. Open **Compare Sol and Astra** to test the whole team and run both models against the same eight cases. This uses 24 synthetic requests on the subscription. **View report** shows the results.
+5. If access or quota blocks a request, use **Refresh access** after the indicated reset, then choose **Retry** on the request or resume the blocked card. A failed conversation turn must be sent again. Stackato never substitutes another provider.
+
+Select the model and reasoning effort for an agent to pin its choices. Enable **Adaptive routing** to allow risk-based escalation. **Restore recommended** resets the role. New requests and assignments use the updated settings. The [model guide](MODELS.md) covers decision history, authentication and the benchmark.
+
+## Ask for work
+
+Select a repository, then choose **New request**. Enter sends and Shift+Enter adds a line. Switching projects starts a fresh draft.
+
+**Project chats** lists all conversations for the selected project. Choose **All conversations** or press **Ctrl+K** to search saved titles, PR numbers and latest request previews, or filter by project. Selecting a chat opens its original project at the beginning of the transcript. Use **Latest** to jump to the latest reply and results, and **Messages** to return to the beginning.
+
+Use the trash icon beside a chat and confirm **Remove conversation** to remove it from the active list. To undo this, choose **All conversations → Removed → Restore**. Removal keeps the Hermes session, request records, tasks and review evidence. Work already running continues. Kanban assignments remain accessible under **Tasks**.
+
+- **Auto route** lets the Orchestrator coordinate requests. Direct investigation requests start read-only work automatically.
+- **Chat only** prevents a new assignment for the current message.
+- **Create task** requests an assignment even when phrased as a question. It still requires the same permission checks.
+
+Try “Investigate why alerts arrive late and report the relevant business rules.” For a change, try “Verifică de ce alertele întârzie, implementează fixul și fă push după review.” Check the proposed permissions before confirming. Ask for implementation and publication explicitly in the same request when both are intended. If the preview is wrong, decline and rephrase.
+
+Read-only tasks use snapshots of committed work. The desktop workflow makes the local NuGet package cache available read-only for registered checks. Implementation creates a Git worktree at the previewed revision. A changed starting revision requires a fresh request.
+
+**Developer has full host access.** Confirming implementation allows repository edits, dependency installation and commits. The Developer shell can reach other files, the network and local credentials. Application-level restrictions cannot contain an unrestricted host process. Use trusted projects. Automated delivery requires a separate push checkbox, successful mandatory checks and independent approval for the exact candidate. Production deployment and automatic merge have no UI action.
+
+## Review a Bitbucket pull request
+
+Open **Settings → Atlassian MCP → Connect Atlassian**. Complete consent in the browser. Hermes manages this OAuth grant separately from the Codex desktop connection. Stackato uses the [Atlassian v2 MCP endpoint](https://support.atlassian.com/bitbucket-cloud/docs/connect-your-ai-coding-tools-to-bitbucket-cloud/) through the installed Hermes runtime. The connection check verifies tool discovery. Each request also requires access to its private repository through MCP and Git.
+
+Select a project and choose **New request → Review code**. The picker appears only for code reviews. Search loaded open pull requests by number, title, author or branch. Use **Load more** for additional results. Choose a PR, adjust the instructions and press **Send**. Selecting a PR alone does not start a review. To change the selection, click the attached PR. Switching projects or starting a new request clears it. **Review local changes** keeps the local review workflow.
+
+If the repository is inaccessible, use **Sign in to Atlassian** in the picker. Stackato opens Atlassian in a new tab in the current browser. If you are already signed in, check which account Atlassian shows before continuing. Choose the account with repository access. A successful check replaces the active Stackato connection across projects. Canceling or failing the check leaves the previous connection active.
+
+Alternatively, paste one full Bitbucket Cloud PR URL in your request. The same link works with `stackato task` and `stackato review-change`. Use a separate request for implementation.
+
+In a chat with one previously assigned PR, say “The PR is updated, please perform a code review again.” Check the PR number above the composer. Stackato loads the latest revision and verifies a new comparison. If several PRs were reviewed, name one explicitly (“Review PR #39”), select it in the picker or paste its link. Other conversations never supply a target. Ask for “Review local changes” to review the local checkout.
+
+Stackato checks the workspace and repository against Git origin. It uses the current Bitbucket SSH host for review reads without modifying the configured remote. Intake retrieves the open PR and diff through MCP, fetches both branches into a temporary Git repository and compares the merge-base diff byte for byte. The Reviewer receives the filtered snapshot, comparison metadata and untrusted PR description. The adapter supports adding individual comments after user confirmation. It cannot approve, reject, merge or run arbitrary MCP operations. It does not retrieve linked Jira issues. Include any additional acceptance criteria in the request.
+
+Empty, mismatched, filtered, oversized or incomplete comparisons stop before assignment. Forks and differences in Git diff formatting may prevent verification. Check **Settings** and use **Retry** for a setup failure. For an older blocked review with no comparison, select **Load request for a fresh review**, check the draft and send it. The existing assignment retains its original evidence.
+
+### Share individual findings
+
+A completed review shows the verdict, numbered findings, locations and fixes in chat and in **Changes & review**. Expand the checks and verification gaps for details. Older reports can use the Orchestrator’s structured findings when they match the reviewed comparison.
+
+Select **Preview comments** to see the exact Markdown and destination of each comment. Deselect any items to omit. Select **Post** to send the remaining comments to Bitbucket. Findings on changed lines appear inline. Other findings include a file reference in a general PR comment. Each comment is independent. Canceling before confirmation sends nothing.
+
+The server resolves the PR, authorizes the stored finding and checks the local fingerprint, remote branch tips and MCP diff before sending. A changed comparison requires a new review. A local receipt links to a confirmed comment. If posting loses its response, inspect the PR before taking further action. The app will not automatically retry an unconfirmed write.
+
+## Follow progress
+
+Open **Changes & review → Agent activity** to see each assignment. Running assignments refresh every five seconds while the page is visible. The heartbeat shows when Hermes last checked in. A separate timestamp shows the most recent work event. A fresh heartbeat alone does not imply progress.
+
+Expand **Activity & usage** for progress notes, checkpoints, grouped workspace actions, verification outcomes and compactions. The list shows the most recent events first. Previous attempts remain available under **Previous runs**. Each run shows its own model, effort and elapsed time. The token total adds the input and output counters from Hermes. Cache reads, cache writes and reasoning tokens appear separately. Compactions count recorded compression transitions and persisted summary markers. A dash indicates unavailable telemetry. The activity feed omits shell commands, tool output and private reasoning.
+
+Dates and times use the browser’s local time zone. Hover over a timestamp for the full date and offset. Agent activity shows creation, start and end times. Work notes, checks, messages, model runs, comments, project memory and delivery use their own recorded times when available.
+
+
+- Open **Tasks** for the project board. Select an assignment to inspect handoffs, reports and checkpoints. For blocked work, enter a clarification and select **Resume assignment**. Resuming a write-enabled assignment requires confirmation of its existing permissions.
+- Open **Changes** to inspect commits, file diffs, test selections, commands, review findings and delivery. Changes to the candidate invalidate prior evidence. Binary files, symbolic links, selected credential paths and files over 1 MiB are excluded from the diff viewer.
+- Open **Memory** to scan committed sources, inspect proposals, approve current facts or forget entries. Only current, approved facts are available to the selected project's workers.
+- Open **Agents** to see responsibilities, skills, models and active assignments. **Settings** also controls the light and dark theme.
+
+Closing the browser leaves the local service and assigned work running. Reopening a conversation retrieves Hermes history and reconnects the live stream. If an assignment launch was interrupted before its result was recorded, check **Tasks** before sending another request. Stackato intentionally avoids repeating a partially created Git worktree.
+
+## Installation and maintenance
+
+Use a Linux graphical session with Node.js 24+, npm, xdg-utils and the [Stackato prerequisites](../README.md#installation-and-additional-repositories). From the checkout, install the agents and current guard, build the web application and install the user-local launcher.
+
+```bash
+node scripts/install.mjs
+npm ci
+npm run build
+npm run install:desktop
+npm start
+```
+
+Keep the checkout and Node executable in place. Reinstall the shortcut after moving either. Restart an idle Orchestrator gateway after updating its guard plugin. Rebuild after changing frontend files. For backend development, stop the previous Stackato server when idle, run `npm run serve` in the foreground and open the desktop launcher. The launcher reuses the verified server. The log for a launcher-started server is `~/.local/share/stackato/ui/server.log`.
+
+The service binds to `127.0.0.1:41768`. Browser sign-in uses a single-use 90-second ticket and an HttpOnly, same-site cookie valid for seven days. Keep the service local. The UI database under `~/.local/share/stackato/ui` contains preferences, project bindings, request text, authorization state and login hashes. Protect it as private data. Hermes owns transcripts, board assignments and credentials. The bridge uses the installed Hermes runtime and local gateway sessions. Configured providers may receive conversation and project context during inference.
+
+## Validation
+
+Run `npm test` for automated checks. Set `STACKATO_PILOT=1` to include the FXFeedMonitor pilot in an installed environment. Additional checks use the built UI and the installed Hermes environment.
+
+| Command | Coverage |
+| --- | --- |
+| `npm run test:browser` | Chrome navigation and diffs with the six-project installation and an FXFeedMonitor assignment containing changes. The second test uses a disposable UI database and simulated model and assignment responses to verify streaming, reload, consent and follow-ups. |
+| `npm run test:gateway` | The native Orchestrator gateway invokes the project-scoped tool against a loopback model fixture, streams a reply and deduplicates a replay. This creates a synthetic Hermes session. |
+| `npm run test:integration` | Scripted agents use real Hermes boards, disposable worktrees, verification, review, corrections and a local bare Git destination. Includes all six repository read-only workflows. |
+
+Run `npm run test:auth` to exercise Hermes pool inheritance in an isolated home with simulated OAuth responses. Use **Test connection** after signing in to verify the live provider separately.
