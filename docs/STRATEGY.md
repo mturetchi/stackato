@@ -2,7 +2,7 @@
 
 **Pilot proposal · December 22, 2026**
 
-Use **Hermes Kanban as the sole orchestrator** and **Stackato for local rules** that connect each request to a project, workspace, and set of checks. Start with three existing profiles for everyday work, `architect`, `developer`, and `qa`. A single agent can handle a straightforward investigation. Require an [independent review of code, documentation, and business logic](skills/behavior-review/SKILL.md) before accepting a change. Keep the full six-role AutoDev workflow available for product initiatives.
+Use **Hermes Kanban as the sole orchestrator** and **Stackato for local rules** that connect each request to a project, workspace, and set of checks. Start with three existing profiles for everyday work, `architect`, `developer`, and `qa`. A single agent can handle a straightforward investigation. Require an [independent review of code, documentation, and business logic](../skills/behavior-review/SKILL.md) before accepting a change. Keep the full six-role AutoDev workflow available for product initiatives.
 
 Route work by the outcome the user wants. “Why did this chat close twice?”, “Fix the issue,” and “Verify the build” can share a Jira ID and still require three different workflows.
 
@@ -57,7 +57,7 @@ The table lists proposed skills. Each shared `SKILL.md` describes the procedure.
 | `incident-timeline` | Intermittent failure, missing message, or repeated effect | Order observations by time and correlation ID. Separate facts from hypotheses and identify a test that can distinguish them. |
 | `retry-safety` | A webhook, Temporal activity, or reconnection can be retried | Simulate interruption before and after the effect. Verify the number of effects and the final state. |
 | `contract-compatibility` | An API, event, schema, or protocol changes | Identify the producer and consumers, compare the previous and new versions, and verify a legacy case. |
-| [`behavior-review`](skills/behavior-review/SKILL.md) | Local candidate, PR, or audit of an existing flow | Trace rules to documentation, code, and tests. Look for counterexamples and issue an independent verdict for the reviewed revision. |
+| [`behavior-review`](../skills/behavior-review/SKILL.md) | Local candidate, PR, or audit of an existing flow | Trace rules to documentation, code, and tests. Look for counterexamples and issue an independent verdict for the reviewed revision. |
 
 Start the pilot with `maintenance-intake`, `incident-timeline`, and `behavior-review`. Reuse each project's existing Jira, EF, and E2E procedures. The runner should validate paths, enforce access limits, calculate fingerprints, and interpret exit codes.
 

@@ -1,22 +1,36 @@
-# Stackato · Local engineering agents for Hermes
+# Stackato v3 · Project-aware engineering agents for Hermes
 
-Stackato installs eight Hermes profiles and gives each registered project a Kanban board. The CLI prepares the Git workspace, attaches project guidance and hands the card to Hermes. Hermes owns scheduling, history, and review handoffs.
+Talk to the Orchestrator in English or Romanian. Name one project and describe the outcome. Hermes runs the agents, maintains the board and schedules handoffs. Stackato binds work to that project and checks the evidence before delivery. [Release notes](docs/RELEASES.md) cover the upgrade and validation.
 
 ## Start here
 
-Run these commands from any directory after installation.
+After [installation and sign-in](#installation-and-additional-repositories), open the Orchestrator from any directory.
+
+```bash
+hermes -p stackato-orchestrator
+```
+
+Try “Investigate delayed alerts in FXFeedMonitor and report the business rule and the relevant tests.” For an implementation, explicitly ask for a fix or feature. The local chat tool `stackato_orchestrate` lists projects, previews the request, starts work without an existing card and reads assignment status. It uses the current Hermes user turn. Name the project again when requesting status and include the card ID. The tool accepts project IDs and unambiguous repository folder names.
+
+The CLI reaches the same Orchestrator through an intake card. Start with a preview.
 
 ```bash
 stackato doctor
 stackato projects
-stackato review feed-monitor "Check quote confirmation against the business rules" --base HEAD^ --preview
+stackato task feed-monitor "Investigate delayed alerts, implement the fix, verify business rules and push the reviewed changes." --preview
+stackato task vivai-chat "Review duplicate moderation actions" --hold
+stackato progress vivai-chat CARD_ID
 ```
 
-Remove `--preview` to create a card and start work. Use `--hold` to prepare the workspace and card without invoking a model. Use an explicit project ID. Both `fxm` and `vivai` are ambiguous.
+Remove `--preview` to submit work. `--hold` creates a blocked intake with no inference. Release it with `stackato resume-task PROJECT CARD_ID`. The preview shows a suggested route and the permitted choices. The Orchestrator reads approved project knowledge, chooses a workflow from [the routes](workflows/routes.json), and creates dependent assignments with a final report. A repeated route reuses those cards. Use `progress` on any assignment card to inspect the whole chain, blockers, checkpoints, results, approval and actual delivery. Reports remain on the board for later retrieval.
 
-**Model access.** This installation uses GitHub Copilot with `gpt-6.1-sol` via the local GitHub CLI login. Dispatch sends prompts, project context and selected tool output to the configured model. Use it only for projects approved for that provider. Use host access only for trusted code and tasks.
+The launcher recognizes common imperative requests in both languages. Questions, examples and unrecognized implementation wording default to read-only access. Use a direct command for exact control. Use explicit Git push language or `--push` on implementation tasks. Check the preview for both permissions. Prompt text from files, model-supplied tool arguments and project memory cannot grant delivery. The original request is preserved as user input. Agents write assignments, handoffs, durable notes and reports in English.
 
-| Command | Profile | Scope |
+**Model access.** New distributions use the Copilot provider with `gpt-4.1`. Dispatch sends prompts, project context and selected tool output to the configured provider. Use it only for approved projects. Use host access only for trusted code and tasks.
+
+## Direct specialist commands
+
+| Command | Agent | Scope |
 |---|---|---|
 | `stackato ask vivai-va "Find the first cause of a missing reply"` | Orchestrator | Assign one read-only specialist on the same board. |
 | `stackato investigate vivai-chat "Trace retries during chat closure"` | Architect | Trace behavior and compare options. |
@@ -29,7 +43,7 @@ Remove `--preview` to create a card and start work. Use `--hold` to prepare the 
 
 ## Repository access and push
 
-**Developer commands in new build, implement-feature and fix-bug tasks run with your Linux account permissions.** They can write files, access the network, restore dependencies, use your Git configuration and SSH agent, commit and push. This includes access outside the assigned repository. The worktree protects your current edits from ordinary branch work. It provides no OS isolation. Use `--snapshot` for untrusted inputs.
+**Developer commands in implementation workflows run with your Linux account permissions.** They can write files, access the network, restore dependencies, use your Git configuration and SSH agent, commit and push. This includes access outside the assigned repository. The worktree protects your current edits from ordinary branch work. It provides no OS isolation. Use `--snapshot` for untrusted inputs.
 
 ```bash
 stackato build feed-monitor "Add a boundary test" --branch codex/quote-boundary --push
@@ -43,10 +57,10 @@ stackato push feed-monitor CARD_ID
 - The default creates a linked Git worktree at committed HEAD on a new `codex/stackato-…` branch. It shares Git history, remotes and branches with the registered repository. Use `--branch NAME` for a new named branch. Inspect worktrees with `git worktree list`.
 - `--in-place` uses the registered checkout on its current branch, including existing changes. Avoid concurrent edits. Confirm the active branch before using it. Changing branches stops the assignment. Use `stackato path PROJECT CARD_ID` to locate the actual working directory.
 - Add `--push` to have Stackato push the approved commit to the same branch name on origin. Stackato requires a clean candidate, an unchanged destination, registered passing checks and independent review. It never force-pushes. Check the implementation card's delivery status separately from Kanban completion. To retry or publish an approved local commit, use `stackato push PROJECT CARD_ID`.
-- Without `--push`, the Developer is instructed to commit locally and only push directly when you explicitly ask. Direct shell commands operate with your own permissions and can bypass the automatic review gate. Reviewers and QA retain read-only workspace access. No automatic merge or deployment is configured.
+- The Developer is instructed to commit locally and leave delivery to Stackato after independent approval. Direct shell commands operate with your own permissions and can bypass the automatic review gate. Reviewers and QA retain read-only workspace access. No automatic merge or deployment is configured.
 - `--snapshot` keeps the original offline Developer workflow. Existing cards retain their original permissions. `ask` routes read-only requests.
 
-## Stackato v2 workflows
+## Direct workflows
 
 Use one of the six project IDs from `stackato projects`. Start with `--preview` to inspect the route without creating a task. The following requests use the configured model on dispatch.
 
@@ -94,12 +108,12 @@ stackato evidence feed-monitor CARD_ID
 
 Inspect the current fingerprint, latest results, checkpoints and approval. Each task directory stores `state.json` and `events.jsonl` outside the candidate. Registered checks run from [host definitions](projects/checks.json) in disposable copies. Only the configured command can produce a receipt. Developer and Reviewer each need passing checks from their own run. Missing tests, skipped or zero selections, changed candidates, unsupported projects and failed checks prevent approval. A documentation validator uses exit status and has no test count. The FXFeedMonitor runner adds a 14.9-second assertion to the disposable test copy.
 
-These checks establish a minimum. Review affected business rules, documentation, implementation and downstream consumers separately. Report additional relevant checks, gaps and unresolved product decisions. A human should inspect test changes and the diff before accepting the result. Tests execute repository code inside the sandbox and can only demonstrate the behavior they actually exercise. Approval alone does not trigger a push. Automatic delivery requires the task's `--push` option.
+These checks establish a minimum. Review affected business rules, documentation, implementation and downstream consumers separately. Report additional relevant checks, gaps and unresolved product decisions. A human should inspect test changes and the diff before accepting the result. Tests execute repository code inside the sandbox and can only demonstrate the behavior they actually exercise. Approval alone does not trigger a push. Automatic delivery requires explicit publication authorization at intake.
 
 The six registered suites cover shadow quote policy and documentation, MT5 feeder behavior, MyIDHub application tests, DiscussionBot tests, VA diagnostics and Hermes policy tests. All .NET checks use offline restore. Real Git tasks use the read-only package cache for registered checks. For snapshot checks, specify `--nuget` when authorized. Missing platform runtimes, packages or services must remain visible. For a new project, register trusted checks in [the check catalog](projects/checks.json) before relying on acceptance.
 
-See [policy coverage and lifecycle events](POLICIES.md) for the fourteen controls, triggers and remaining limits.
-See [local validation](VALIDATION.md) for the six project results and known blockers.
+See [policy coverage and lifecycle events](policies/README.md) for the fourteen controls, triggers and remaining limits.
+See [local validation](docs/VALIDATION.md) for the six project results and known blockers.
 
 ## Follow a card
 
@@ -116,8 +130,8 @@ stackato dispatch feed-monitor
 
 - `status` shows the board or one card's history. `path` prints the working directory. `diff` includes committed and tracked changes against the initial revision and lists new files. Inspect the new files separately.
 - `resume` unblocks a held card or retries a blocked one after resolving the cause. It reuses the assigned workspace. Create a fresh request for a newer revision.
-- On launch or resume, Stackato ensures the local Hermes gateway is running and requests a dispatch pass for up to one eligible worker on that board. Hermes chooses the next eligible card. Its dispatcher can also pick up pending work. Use `dispatch` for an additional pass, including a pending review handoff.
-- Developer requests same-card review from `stackato-reviewer`. A correction returns to Developer. The reviewer checks the rule, code, documentation, consumers and evidence. A blocked check stays visible. Stackato grants no publishing, deployment or tracker access.
+- On launch or resume, Stackato reuses the local Hermes gateway or starts a session gateway with the Kanban scheduler and no messaging adapters and requests a dispatch pass for up to one eligible worker on that board. Hermes chooses the next eligible card. Its dispatcher can also pick up pending work. Use `dispatch` for an additional pass, including a pending review handoff.
+- Developer requests same-card review from `stackato-reviewer`. A correction returns to Developer. The reviewer checks the rule, code, documentation, consumers and evidence. A blocked check stays visible. Branch delivery is separate from completion. Deployment and tracker actions are outside the workflow.
 - Cards, worktrees and snapshots persist locally. Remove finished Git worktrees with Git's normal worktree commands once you no longer need the checkout.
 
 ## Choose the input
@@ -136,10 +150,11 @@ Offline snapshot mode uses Git archive and a private Git index as a comparison b
 
 ## Installation and additional repositories
 
-The Linux launcher requires Node.js 20+, Git, tar, Bubblewrap at `/usr/bin/bwrap`, and Hermes CLI on PATH. This build targets Hermes 0.22.5 and uses the standard Hermes home. Make sure the local user bin directory is on PATH.
+The Linux launcher requires Node.js 20+, Git, tar, Bubblewrap at `/usr/bin/bwrap`, and Hermes CLI on PATH. The installer also requires Python 3 with PyYAML. This build targets Hermes 1.0.8 and uses the standard Hermes home. Make sure the local user bin directory is on PATH.
 
 ```bash
 node scripts/install.mjs
+stackato login
 node --test tests/*.test.mjs
 STACKATO_PILOT=1 node --test tests/pilot.test.mjs
 python3 tests/hermes_integration.py
@@ -149,7 +164,9 @@ stackato investigate example "Identify the main application and test commands" -
 
 The pilot and integration checks require the six sibling repositories and an installed Stackato environment. The pilot runs the real FXFeedMonitor checks with the local read-only NuGet cache. The integration test uses the installed Hermes runtime, scripted tool calls and disposable local Git repositories, including a bare push destination. It uses no model.
 
-The installer generates distributions from the shared prompt and the eight role files. It installs twelve Stackato skills and the profile-local stackato-guard plugin, reuses Hermes' bundled review lifecycle when available, and registers available sibling checkouts from the project catalog. Rerun it to update the managed profiles. It refuses unrelated profiles with matching names. Installation stops before replacing a customized profile configuration. For a different provider and model, set both `STACKATO_PROVIDER` and `STACKATO_MODEL` when installing. Verify the effective settings with `hermes profile list`.
+Each [agent](agents/) has a `SOUL.md`, a native `distribution.yaml`, a `config.yaml` and a `skills.txt` selection. The installer appends [the shared operating policy](policies/worker.md), packages the selected files from twelve shared skills and installs [the guard plugin](plugins/stackato-guard/) with machine-specific paths. The Reviewer also receives Hermes’ bundled review lifecycle when available. Hermes exposes installed agents as profiles. Rerun the installer to update managed homes. It preserves local configuration changes and refuses unrelated homes with matching names. Keep credentials outside Git.
+
+Hermes 1.0.8 provides Copilot through the separate `github-copilot` plugin. The installer uses the Hermes plugin catalog when it is missing. A GitHub CLI login alone is insufficient for a multiplexed gateway. Run `stackato login` in a terminal for dedicated Copilot sign-ins or `stackato login reviewer` for one agent. Each sign-in uses `hermes -p stackato-ROLE auth add copilot`. New installations can set both `STACKATO_PROVIDER` and `STACKATO_MODEL` before setup to use a different provider. Use that provider’s Hermes sign-in flow in each home. `stackato doctor` checks the installation locally. Verify live access with a synthetic prompt before dispatching project work.
 
 Local files are under `~/.local/share/stackato`. The private registry is `projects.json`, and task workspaces or in-place assignment directories are under `tasks/<project>/<run>/repo`. Hermes keeps profiles under `~/.hermes/profiles/stackato-*`. Keep this checkout available because the launcher and local worker use it at runtime.
 
@@ -159,4 +176,4 @@ Read-only workspace commands, registered checks and snapshot Developer commands 
 
 The profiles disable automatic memory, session search, native shell and native file tools. The coordinating profile uses Kanban without workspace tools. The registries, assignment IDs, skills and Hermes process remain within one trusted local user account. Board separation and assignment IDs alone do not establish isolation between companies. Use independent OS identities and Hermes homes for that case.
 
-The [strategy](STRATEGY.md) and [pilot](PILOT.md) describe the original proposal and acceptance exercises. The current implementation uses dedicated maintenance profiles, including a separate Reviewer, real Git worktrees and optional offline snapshots. The six AutoDev distributions have their own version requirement and remain separate. The [review procedure](skills/behavior-review/SKILL.md) defines the evidence and verdicts.
+The [strategy](docs/STRATEGY.md) and [pilot](docs/PILOT.md) describe the original proposal and acceptance exercises. The current implementation uses dedicated maintenance profiles, including a separate Reviewer, real Git worktrees and optional offline snapshots. The six AutoDev distributions have their own version requirement and remain separate. The [review procedure](skills/behavior-review/SKILL.md) defines the evidence and verdicts.

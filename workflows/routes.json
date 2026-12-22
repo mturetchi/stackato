@@ -1,0 +1,50 @@
+{
+  "ask": [
+    "orchestrator"
+  ],
+  "investigate": [
+    "architect"
+  ],
+  "build": [
+    "developer"
+  ],
+  "review": [
+    "reviewer"
+  ],
+  "test": [
+    "qa"
+  ],
+  "requirements": [
+    "analyst"
+  ],
+  "design": [
+    "designer"
+  ],
+  "diagnose": [
+    "devops"
+  ],
+  "onboard-project": [
+    "architect"
+  ],
+  "plan-task": [
+    "analyst",
+    "architect"
+  ],
+  "implement-feature": [
+    "analyst",
+    "architect",
+    "developer"
+  ],
+  "fix-bug": [
+    "analyst",
+    "architect",
+    "qa",
+    "developer"
+  ],
+  "review-change": [
+    "reviewer"
+  ],
+  "verify-change": [
+    "qa"
+  ]
+}

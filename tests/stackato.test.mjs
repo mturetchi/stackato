@@ -18,9 +18,9 @@ function fixture(t,write=true) {
   return {storage,workspace,invoke}
 }
 
-test('all profiles and project briefs are present',()=>{
+test('all agents and project briefs are present',()=>{
   assert.equal(roles.length,8)
-  for(const role of roles) assert.match(read(join(source,'profiles',role+'.md')),/^# Stackato /)
+  for(const role of roles) assert.match(read(join(source,'agents',role,'SOUL.md')),/^# Stackato /)
   assert.equal(Object.keys(json(join(source,'projects/catalog.json'))).length,6)
 })
 test('only developer edits the snapshot and its Git index stays protected',t=>{

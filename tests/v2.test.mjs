@@ -30,7 +30,7 @@ test('old and new commands preview safely on each project',t=>{
   const registered=json(join(source,'projects/catalog.json'))
   save(join(root,'projects.json'),Object.fromEntries(Object.entries(registered).map(([id,p])=>[id,{repo:source,brief:p.brief}])))
   for(const id of Object.keys(registered)){
-    for(const action of Object.keys(flows)){
+    for(const action of [...Object.keys(flows),"task"]){
       const env={...process.env,HOME}
       const result=spawnSync(process.execPath,[cli,action,id,'check','--preview'],{env,encoding:'utf8'})
       assert.equal(result.status,0,result.stderr)

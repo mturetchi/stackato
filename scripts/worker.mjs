@@ -5,7 +5,7 @@ import {checkout,hostCommand} from './repository.mjs'
 import {git,json,roles,save} from './core.mjs'
 import {context,suggest,safeText,onboard} from './memory.mjs'
 import {required,verify,gate} from './verification.mjs'
-import {file,event,addCard,refresh,selectSkills,deliver} from './workflows.mjs'
+import {progress,route,file,event,addCard,refresh,selectSkills,deliver} from './workflows.mjs'
 import {sandbox} from './workspace.mjs'
 
 function transition(info,state,actor,name,args){
@@ -25,7 +25,17 @@ function transition(info,state,actor,name,args){
   if(name!=='kanban_complete') return
   if(role==='developer') throw Error('Developer cannot complete an implementation. Request review.')
   if(role==='orchestrator'&&!state.routed) throw Error('Route to a specialist first.')
-  if(role==='qa'&&info.action==='verify-change') gate(info,state,actor)
+  if(role==='orchestrator'&&info.report===card){
+    if(state.reportRead!==run) throw Error('Inspect progress before completing the report.')
+    if(info.write){
+      if(state.approval?.role!=='reviewer'||state.approval.fingerprint!==state.fingerprint)
+        throw Error('Missing current independent approval. Block the report.')
+      gate(info,state,state.approval)
+      if(info.push&&(state.delivery?.status!=='pushed'||state.delivery.commit!==state.approval.commit))
+        throw Error('Reviewed delivery is incomplete. Block and report the missing push.')
+    }
+  }
+  if(role==='qa'&&(info.workflow||info.action)==='verify-change') gate(info,state,actor)
   if(role!=='reviewer') return
   const evidence=args.metadata||{}
   for(const key of ['business','documentation','implementation','consumers']){
@@ -72,20 +82,28 @@ function perform({id,root,actor,kind,name,args,rg}){
   if(kind==='before') transition(info,state,actor,name,args)
   else if(kind==='after') landed(info,state,actor,name)
   else if(name==='context'){
-    result={...context({...info,workspace:checkout(info)}),project:id,revision:info.head,action:info.action,skills:selectSkills(info,role),
+    result={...context({...info,workspace:checkout(info)}),project:id,revision:info.head,action:info.workflow||info.action,
+      stage:role==='orchestrator'?(info.report===card?'report':'intake'):'specialist',
+      routing:role==='orchestrator'?info.intent:undefined,skills:selectSkills(info,role),
       mode:info.mode||'snapshot',branch:info.branch,autoPush:!!info.push,
-      shell:info.checkout&&role==='developer'?'host':'sandbox',
+      shell:role==='orchestrator'?'none':info.checkout&&role==='developer'?'host':'sandbox',
       fingerprint:state.fingerprint,required:required(id),results:state.results,checkpoints:state.checkpoints.slice(-8),
       restricted:state.restricted,corrections:state.corrections}
     if(info.action==='onboard-project'&&role==='architect') result.discovery=onboard(id,info.head,true)
   }else if(name==='checkpoint'){
     state.checkpoints.push({...actor,at:new Date().toISOString(),fingerprint:state.fingerprint,note:safeText(args.note)})
+  }else if(name==='progress'&&role==='orchestrator'){
+    result=progress(info,state)
+    if(info.report===card) state.reportRead=run
+  }else if(name==='route'&&role==='orchestrator'&&info.action==='task'){
+    state.routed=route(info,card,args.workflow)
+    result={workflow:info.workflow,cards:info.cards,report:info.report}
   }else if(name==='route'){
     if(role!=='orchestrator'||info.action!=='ask'||!roles.includes(args.role)||['developer','orchestrator'].includes(args.role))
       throw Error('Only read-only specialist routing is allowed.')
     state.routed??=addCard(info,args.role,card)
     result={card:state.routed}
-  }else if(role==='orchestrator') throw Error('Coordinator has no workspace access.')
+  }else if(role==='orchestrator'&&!(info.report===card&&name==='propose')) throw Error('Coordinator has no workspace access.')
   else if(name==='propose'){
     result={pending:suggest(info,args.source,args.note)}
   }else if(name==='workspace'){

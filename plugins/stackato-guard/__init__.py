@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
+import threading
 import sqlite3
 import subprocess
 import time
@@ -11,7 +13,7 @@ import time
 CONFIG = json.loads(Path(__file__).with_name("runtime.json").read_text())
 TRANSITIONS = {"kanban_complete", "kanban_block", "kanban_request_review", "kanban_request_changes"}
 ALLOWED = TRANSITIONS | {"kanban_show", "kanban_comment", "kanban_heartbeat"}
-OPERATIONS = ["context", "workspace", "check", "checkpoint", "propose", "route"]
+OPERATIONS = ["context", "workspace", "check", "checkpoint", "propose", "route", "progress"]
 
 
 def _invoke(kind, name, args):
@@ -77,8 +79,56 @@ def handle(args, **_):
         return json.dumps({"error": str(exc)})
 
 
-def before(tool_name="", args=None, **_):
+
+# Only Hermes supplies the original message. A session cannot reuse another
+# session's request, or supply its own text, project, branch or push flag.
+_turns = {}
+_turn_lock = threading.Lock()
+
+
+def remember(session_id="", turn_id="", user_message="", platform="", parent_session_id="", **_):
+    if (not session_id or not turn_id or parent_session_id or platform not in ("cli", "local")
+            or not isinstance(user_message, str) or not user_message.strip()):
+        return
+    with _turn_lock:
+        if len(_turns) >= 64:
+            _turns.pop(next(iter(_turns)))
+        if _turns.get(session_id, {}).get("id") != turn_id:
+            _turns[session_id] = dict(id=turn_id, message=user_message, key=secrets.token_hex(16),
+                                      lock=threading.Lock(), expires=time.monotonic()+1800)
+
+
+def orchestrate(args, session_id="", **_):
     try:
+        turn = _turns.get(session_id)
+        if (not turn or args.get("_turn") != turn["key"] or time.monotonic() > turn["expires"]
+                or os.getenv("HERMES_KANBAN_TASK") or CONFIG["role"] != "orchestrator"):
+            raise ValueError("A current local Orchestrator conversation is required.")
+        with turn["lock"]:
+            operation = args["operation"]
+            if operation == "start" and "receipt" in turn:
+                return turn["receipt"]
+            data = dict(operation=operation, message=turn["message"], hold=args.get("hold") is True,
+                        card=args.get("card"))
+            result = subprocess.run([CONFIG["node"], Path(CONFIG["worker"]).with_name("intake.mjs")],
+                                    input=json.dumps(data), capture_output=True, text=True, timeout=180,
+                                    cwd=CONFIG["tasks"], env={"HOME": CONFIG["home"], "PATH": CONFIG["path"]})
+            if result.returncode:
+                raise ValueError(result.stderr.strip()[:600])
+            if operation == "start":
+                turn["receipt"] = result.stdout
+            return result.stdout
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+
+
+def before(tool_name="", args=None, session_id="", turn_id="", **_):
+    try:
+        if tool_name == "stackato_orchestrate":
+            turn = _turns.get(session_id)
+            if not turn or turn["id"] != turn_id or set(args or {}) - {"operation", "card", "hold"}:
+                raise ValueError("Use the original local conversation turn.")
+            return {"action": "modify", "args": {"_turn": turn["key"]}}
         if tool_name in {"stackato_task", "todo_list", "skill_view", "skills_list"}:
             return
         if tool_name not in ALLOWED:
@@ -97,13 +147,25 @@ def after(tool_name="", args=None, result=None, **_):
 
 
 def register(ctx):
-    properties = {key: {"type": "string"} for key in ["command", "check", "note", "source", "role"]}
+    properties = {key: {"type": "string"} for key in ["command", "check", "note", "source", "role", "workflow"]}
     properties["operation"] = {"type": "string", "enum": OPERATIONS}
     schema = {"name": "stackato_task",
               "description": "Start with context. workspace uses the assigned checkout. Check context for host or sandbox access. check runs a named trusted check. "
-                             "checkpoint saves a note. propose needs note and tracked source path. route takes a read-only role.",
+                             "checkpoint saves a note. propose needs note and tracked source path. route takes a permitted workflow (legacy ask takes role). progress reads the assignment.",
               "parameters": {"type": "object", "properties": properties,
                              "required": ["operation"], "additionalProperties": False}}
-    ctx.register_tool(name="stackato_task", toolset="stackato", schema=schema, handler=handle)
+    if CONFIG["role"] == "orchestrator" and not os.getenv("HERMES_KANBAN_TASK"):
+        ctx.register_hook("pre_llm_call", remember)
+        schema = {"name": "stackato_orchestrate",
+                  "description": "Coordinate the current user request. Preview shows project knowledge and intent. "
+                                 "Start queues one intake. Use hold only to pause it. Status requires a card ID.",
+                  "parameters": {"type": "object", "additionalProperties": False,
+                                 "properties": {"_turn": {"type": "string", "description": "Internal. Always omit."},
+                                                "operation": {"type": "string", "enum": ["projects", "preview", "start", "status"]},
+                                                "card": {"type": "string"}, "hold": {"type": "boolean"}},
+                                 "required": ["operation"]}}
+        ctx.register_tool(name="stackato_orchestrate", toolset="stackato", schema=schema, handler=orchestrate)
+    else:
+        ctx.register_tool(name="stackato_task", toolset="stackato", schema=schema, handler=handle)
     ctx.register_hook("pre_tool_call", before)
     ctx.register_hook("post_tool_call", after)

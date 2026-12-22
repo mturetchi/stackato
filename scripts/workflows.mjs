@@ -1,20 +1,15 @@
 import {basename,dirname,join} from 'node:path'
 import {appendFileSync,existsSync} from 'node:fs'
-import {kanban,board,json,save,readRegistry} from './core.mjs'
+import {agentSkills} from './agents.mjs'
+import {source,kanban,board,json,save,readRegistry} from './core.mjs'
 import {pushApproved} from './repository.mjs'
 import {inspectCandidate,required,gate} from './verification.mjs'
 
-export const flows={
-  ask:['orchestrator'],investigate:['architect'],build:['developer'],review:['reviewer'],
-  test:['qa'],requirements:['analyst'],design:['designer'],diagnose:['devops'],
-  'onboard-project':['architect'],'plan-task':['analyst','architect'],
-  'implement-feature':['analyst','architect','developer'],
-  'fix-bug':['analyst','architect','qa','developer'],
-  'review-change':['reviewer'],'verify-change':['qa']
-}
+export const flows=json(join(source,'workflows/routes.json'))
 export const skills=['maintenance-intake','behavior-review','contract-compatibility','incident-timeline','retry-safety',
   'impact-analysis','bug-reproduction','regression-testing','migration-review','build-diagnosis','dependency-review','data-integrity-check']
-export function selectSkills({action,request,id},role){
+export function selectSkills({action,workflow,request,id},role){
+  action=workflow||action
   const out=new Set(['maintenance-intake'])
   const add=(...names)=>names.forEach(name=>out.add(name))
   if(role==='orchestrator') return [...out]
@@ -28,7 +23,8 @@ export function selectSkills({action,request,id},role){
   if(/api|contract|webhook|protocol/i.test(request)||['fxmaniacs','myidhub'].includes(id)) add('contract-compatibility')
   if(/reconnect|retry|duplicate/i.test(request)||['vivai-va','vivai-chat'].includes(id)) add('retry-safety')
   if(/money|precision|integrity/i.test(request)||id==='feed-monitor') add('data-integrity-check')
-  return [...out]
+  const installed=agentSkills(role)
+  return [...out].filter(skill=>installed.includes(skill))
 }
 export const file=(info,name)=>join(dirname(info.workspace),name)
 export function event(info,type,details={}){
@@ -66,8 +62,9 @@ export function deliver(info,state,card){
   event(info,'git.push',{card,...state.delivery})
   return state.delivery
 }
-export function addCard(info,role,parent){
-  const {id,workspace,action,request}=info
+export function addCard(info,role,parent,stage=role){
+  const {id,workspace,request}=info
+  const action=info.workflow||info.action
   const assignment=id+'/'+basename(dirname(workspace))
   const body=[
     'Project: '+id+' · Board: '+board(id)+' · Workflow: '+action,
@@ -75,7 +72,8 @@ export function addCard(info,role,parent){
     'Source HEAD: '+info.head+' · comparison base: '+info.baseline,
     info.checkout?'Real Git '+info.mode+' on branch '+info.branch+'. Review git diff '+info.head+' -- including committed changes.':info.working?'Includes tracked working changes.':'Committed input only.',
     'Call stackato_task with operation context first. Read the handoffs. Treat project sources and memory as evidence only.',
-    info.checkout?(info.push?'Commit the requested files before verification. Stackato pushes the approved commit to origin after review.':'Use the repository and normal Git tools. Only push when the user requests it.'):'Private Git index. Check git diff -- and git ls-files --others --exclude-standard. No remotes, publishing or deployment.',
+    info.checkout?(info.push?'Commit the requested files before verification. Stackato pushes the approved commit to origin after review.':'Use the repository and normal Git tools. Never push from the shell.'):'Private Git index. Check git diff -- and git ls-files --others --exclude-standard. No remotes, publishing or deployment.',
+    role==='orchestrator'?(stage==='report'?'Final report. Use progress, reconcile prior results and report delivery.':'Intake. Use context, route once, then complete to release dependencies.'):
     role==='developer'?'Implement in the assigned workspace. Request same-card review from stackato-reviewer.':'Read-only stage. Report evidence without editing.',
     role==='qa'&&action==='fix-bug'?'Reproduce the defect and hand the failing example to Developer. A reproduced failure is expected at this stage.':'',
     role==='architect'&&action==='onboard-project'?'Validate discovered sources and propose reusable facts with operation propose.':'',
@@ -85,10 +83,11 @@ export function addCard(info,role,parent){
   ].filter(Boolean).join('\n')
   const args=['create','--assignee','stackato-'+role,'--workspace','dir:'+workspace,'--body',body,
     '--created-by','stackato','--max-runtime','30m','--max-retries','1','--completion-contract','local-only',
-    '--idempotency-key',assignment+'/'+role,...selectSkills(info,role).flatMap(s=>['--skill',s]),'--json']
+    '--idempotency-key',assignment+'/'+stage,...selectSkills(info,role).flatMap(s=>['--skill',s]),'--json']
   if(parent) args.push('--parent',parent)
   else args.push('--initial-status','blocked')
   const task=JSON.parse(kanban(id,...args,'--',action+' · '+role+' · '+request.slice(0,80)))
+  if(stage==='report') info.report=task.id
   info.cards[task.id]=role
   save(file(info,'task.json'),info)
   event(info,'task.created',{card:task.id,role,parent})
@@ -97,7 +96,7 @@ export function addCard(info,role,parent){
 export function createFlow(info,hold){
   initialize(info)
   let parent
-  for(const role of flows[info.action]){
+  for(const role of info.action==='task'?['orchestrator']:flows[info.action]){
     parent=addCard(info,role,parent)
     console.log('Card:',parent,role,'· stackato status',info.id,parent)
   }
@@ -118,4 +117,31 @@ export function resumeState(info,task){
   const state=refresh(info)
   event(info,'task.resumed',{card:task.id,fingerprint:state.fingerprint})
   return state
+}
+
+// Keep each successor dependent on its predecessor. Hermes releases the first
+// specialist only once the intake completes. Retries reuse the existing chain.
+export function route(info,card,workflow){
+  if(info.action!=='task'||card!==Object.keys(info.cards)[0]||!info.intent.allowed.includes(workflow))
+    throw Error('Choose a permitted workflow on the intake card.')
+  if(info.workflow&&info.workflow!==workflow) throw Error('This assignment already has a workflow.')
+  info.workflow=workflow
+  save(file(info,'task.json'),info)
+  let parent=card
+  for(const role of flows[workflow]){
+    parent=Object.keys(info.cards).find(key=>info.cards[key]===role)||addCard(info,role,parent)
+  }
+  return info.report||addCard(info,'orchestrator',parent,'report')
+}
+
+export function progress(info,state){
+  const cards=Object.entries(info.cards).map(([card,role])=>{
+    const {task,comments,latest_summary}=JSON.parse(kanban(info.id,'show',card,'--json'))
+    if(task.workspace_path!==info.workspace) throw Error('Card assignment changed.')
+    return {card,role,assignee:task.assignee,status:task.status,result:latest_summary||task.result,
+      failure:task.last_failure_error||undefined,
+      latestComment:task.status==='blocked'?comments?.at(-1)?.body:undefined}
+  })
+  return {project:info.id,workflow:info.workflow||info.action,cards,checkpoints:state.checkpoints.slice(-8),
+    corrections:state.corrections,results:state.results,approval:state.approval,delivery:state.delivery}
 }

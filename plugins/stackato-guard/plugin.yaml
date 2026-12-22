@@ -1,0 +1,4 @@
+name: stackato-guard
+version: "3.0.0"
+description: Bind Stackato work to Hermes claims and coordinate projects from the lead agent.
+provides_hooks: [pre_llm_call, pre_tool_call, post_tool_call]

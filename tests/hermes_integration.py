@@ -58,22 +58,51 @@ def run(home):
     bin_dir=home/".local/bin"
     bin_dir.mkdir(parents=True)
     launcher=bin_dir/"hermes"
-    launcher.write_text("#!/bin/sh\nexec "+shlex.join(RUNTIME[:-1]+[BOOT+"import argparse;from hermes_cli.kanban import build_parser,kanban_command; p=argparse.ArgumentParser();build_parser(p.add_subparsers());assert sys.argv[1:4]==['-p','default','kanban'];sys.exit(kanban_command(p.parse_args(sys.argv[3:])))"])+' "$@"\n')
+    # Materialize a clean source tree. Use the installed Hermes interpreter
+    # and its native distribution APIs without touching live agent homes.
+    src=home/"stackato"
+    for rel in subprocess.check_output(["git","ls-files","-co","--exclude-standard","-z"],cwd=SOURCE,text=True).split("\0"):
+        path=SOURCE/rel
+        if path.is_file():
+            (src/rel).parent.mkdir(parents=True,exist_ok=True)
+            shutil.copy(path,src/rel)
+    CLI=src/"scripts/stackato.mjs"
+    wrapper=BOOT+"""
+import argparse
+assert sys.argv[1:3]==['-p','default']
+if sys.argv[3]=='profile':
+    from hermes_cli.profile_distribution import install_distribution,update_distribution
+    if sys.argv[4]=='install':
+        install_distribution(sys.argv[5])
+    else:
+        assert sys.argv[4]=='update'
+        update_distribution(sys.argv[5],force_config='--force-config' in sys.argv)
+else:
+    assert sys.argv[3]=='kanban'
+    from hermes_cli.kanban import build_parser,kanban_command
+    p=argparse.ArgumentParser()
+    build_parser(p.add_subparsers())
+    sys.exit(kanban_command(p.parse_args(sys.argv[3:])))
+"""
+    launcher.write_text("#!/bin/sh\nexec "+shlex.join(RUNTIME[:-1]+[wrapper])+' "$@"\n')
     launcher.chmod(0o700)
     env["PATH"]=str(bin_dir)+":"+env["PATH"]
-    for role in ["reviewer","developer","architect","analyst","qa","orchestrator"]:
-        name="stackato-"+role
-        src=Path.home()/".hermes/profiles"/name
-        target=profiles/name
-        target.mkdir(parents=True)
-        shutil.copy(src/"config.yaml",target)
-        shutil.copy(src/"SOUL.md",target)
-        shutil.copytree(src/"skills",target/"skills")
-        shutil.copytree(src/"plugins",target/"plugins")
-        cfg=target/"plugins/stackato-guard/runtime.json"
-        settings=json.loads(cfg.read_text())
-        settings.update(home=str(home),path=env["PATH"],tasks=str(home/".local/share/stackato/tasks"),boards=str(boards))
-        cfg.write_text(json.dumps(settings))
+    # Keep this offline. A different model provider needs no catalog download.
+    install=dict(env,STACKATO_PROVIDER="openai",STACKATO_MODEL="gpt-4.1")
+    def setup():
+        subprocess.run(["node",src/"scripts/install.mjs"],cwd=src,env=install,check=True,stdout=subprocess.PIPE)
+    setup()
+    cfg=profiles/"stackato-qa/config.yaml"
+    cfg.write_text(cfg.read_text()+"\n")
+    before=cfg.read_bytes()
+    setup()
+    assert cfg.read_bytes()==before
+    for agent in (src/"agents").iterdir():
+        installed=profiles/("stackato-"+agent.name)
+        assert (installed/"SOUL.md").read_text().startswith((agent/"SOUL.md").read_text())
+        assert (installed/"plugins/stackato-guard/runtime.json").is_file()
+        assert all((installed/"skills"/name/"SKILL.md").is_file() for name in (agent/"skills.txt").read_text().split())
+    print("Clean eight-agent installation and update passed.",flush=True)
 
     def cli(*args):
         return subprocess.check_output(["node",str(CLI),*args],env=env,text=True).strip()
@@ -117,9 +146,45 @@ assert ok(operation="context")["discovery"]
 ok(operation="propose",source="README.md",note="Use the policy examples for onboarding.")
 ok("kanban_complete",summary="Onboarding sources inspected.")
 """)
-    flow=cli("fix-bug","hermes-style","Check policy behavior","--hold","--push","--branch","codex/test-policy")
-    cards=re.findall(r"Card: (\w+)",flow)
-    assert len(cards)==4,flow
+    chat=dict(env,HERMES_HOME=str(profiles/"stackato-orchestrator"),HERMES_PROFILE="stackato-orchestrator")
+    interactive="""
+import model_tools,json
+from hermes_cli.lifecycle import invoke_hook
+tools=model_tools.get_tool_definitions(['stackato'],[],quiet_mode=True)
+assert 'stackato_orchestrate' in [x['function']['name'] for x in tools]
+def call(op,session='demo',turn='turn1',**args):
+    return json.loads(model_tools.handle_function_call('stackato_orchestrate',dict(operation=op,**args),session_id=session,turn_id=turn))
+assert 'error' in call('start')
+invoke_hook('pre_llm_call',session_id='demo',turn_id='turn1',platform='cli',user_message='Investigate hermes-style policy examples')
+assert 'error' in call('start',session='different')
+assert 'error' in call('start',turn='stale')
+assert 'error' in call('start',project='other')
+assert call('preview')['knowledge'][0]['project']=='hermes-style'
+out=call('start',hold=True)
+assert out.get('held') and not out['write'],out
+assert out==call('start',hold=True)
+assert call('status',card=out['card'])['cards'][0]['status']=='blocked'
+print(out['card'])
+"""
+    intake=subprocess.check_output(RUNTIME,input=interactive,env=chat,text=True,cwd=home).strip().splitlines()[-1]
+    worker(intake,"orchestrator","""
+assert 'error' in call(operation='route',workflow='build')
+assert 'error' in call('kanban_complete',summary='Premature')
+ok(operation='route',workflow='investigate')
+ok('kanban_complete',summary='Routed read-only investigation.')
+""")
+    flow=cli("task","hermes-style","Fix the policy bug and push the reviewed changes","--hold","--branch","codex/test-policy")
+    root=re.search(r"Card: (\w+)",flow)[1]
+    worker(root,"orchestrator","""
+assert ok(operation='context')['routing']['push']
+out=ok(operation='route',workflow='fix-bug')
+assert out==ok(operation='route',workflow='fix-bug')
+assert 'error' in call(operation='route',workflow='build')
+ok('kanban_complete',summary='Routed a synthetic defect.')
+""")
+    steps=json.loads(cli("progress","hermes-style",root))["cards"]
+    assert [c["role"] for c in steps]==["orchestrator","analyst","architect","qa","developer","orchestrator"],steps
+    cards=[c["card"] for c in steps[1:-1]]
     first=cards[0]
     worker(first,"analyst",f"""
 ctx=ok(operation='context')
@@ -160,7 +225,19 @@ ok('kanban_request_review',reviewer='stackato-reviewer',summary='Added example a
 """)
     assert "codex/test-policy" not in git("-C",remote,"branch","--list")
     assert "new-file" in cli("diff","hermes-style",cards[-1])
+    for _ in range(2):
+        worker(cards[-1],"reviewer","""
+ok('kanban_request_changes',reason='Synthetic correction required.')
+""")
+        worker(cards[-1],"developer","""
+assert ok(operation='context')['corrections']>0
+assert ok(operation='workspace',command='echo correction >> new-file && git commit -am correction')['status']==0
+assert 'error' in call('kanban_request_review',reviewer='stackato-reviewer',summary='Stale checks')
+ok(operation='check',check='policy')
+ok('kanban_request_review',reviewer='stackato-reviewer',summary='Correction ready.')
+""")
     worker(cards[-1],"reviewer","""
+assert 'error' in call('kanban_request_changes',reason='Attempt third correction')
 evidence=dict(business='Synthetic example',documentation='No changed promises',implementation='New example file',consumers='No readers',verdict='approve')
 assert 'error' in call('kanban_complete',summary='Stale results',metadata=evidence)
 assert ok(operation='workspace',command='touch forbidden')['status']!=0
@@ -177,6 +254,16 @@ ok('kanban_complete',summary='Independent checks passed for the example.',metada
     assert git("-C",repo,"rev-parse","HEAD")==initial and not (repo/"new-file").exists()
     assert "Push: pushed" in cli("status","hermes-style",cards[-1])
     assert "Pushed" in cli("push","hermes-style",cards[-1])
+    worker(steps[-1]["card"],"orchestrator","""
+assert ok(operation='context')['stage']=='report'
+assert 'error' in call('kanban_complete',summary='Premature report')
+progress=ok(operation='progress')
+assert progress['delivery']['status']=='pushed'
+assert 'Independent checks passed' in progress['cards'][-2]['result'],progress['cards'][-2]
+assert 'error' in call(operation='route',workflow='fix-bug')
+ok(operation='propose',source='README.md',note='Check policy examples during onboarding.')
+ok('kanban_complete',summary='Reported verified delivery.')
+""")
     (workspace/"changed").write_text("untracked")
     evidence=json.loads(cli("evidence","hermes-style",cards[-1]))
     assert not evidence["approval"] and not evidence["results"]

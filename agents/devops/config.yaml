@@ -1,0 +1,37 @@
+model:
+  provider: copilot
+  default: gpt-4.1
+tools:
+  tool_search:
+    enabled: 'off'
+platform_toolsets:
+  cli:
+  - kanban
+  - todo
+  - skills
+  - stackato
+  - no_mcp
+agent:
+  disabled_toolsets:
+  - file
+  - terminal
+  - code_execution
+  - web
+  - browser
+  - memory
+  - session_search
+  - delegation
+  - cronjob
+  - send_message
+  - skills_hub
+  - connections
+memory:
+  memory_enabled: false
+  user_profile_enabled: false
+skills:
+  write_approval: true
+plugins:
+  enabled:
+  - stackato-guard
+  - github-copilot
+mcp_servers: {}

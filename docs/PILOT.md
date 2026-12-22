@@ -60,7 +60,7 @@ The following examples are proposed card descriptions for the pilot. The fields 
 
 #### Independent review of LOCAL-01
 
-Assign Architect a separate session using the [review skill](skills/behavior-review/SKILL.md). Supply the request, base, candidate, and project sources. Keep the experiment results and the additional assertion with the evaluator throughout the blind trial.
+Assign Architect a separate session using the [review skill](../skills/behavior-review/SKILL.md). Supply the request, base, candidate, and project sources. Keep the experiment results and the additional assertion with the evaluator throughout the blind trial.
 
 1. Present two anonymized versions in random order in clean sessions. Use the original and the rounding change. Give both sessions the original tests.
 2. Ask the reviewer to identify the rule, explain the impact, and propose an input that distinguishes the versions. Run that input in a separate copy.
