@@ -4,17 +4,21 @@ import { existsSync, realpathSync, mkdtempSync, rmSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
-import { source, read, roles, board, git, hermes, kanban, json, readRegistry, register, profiles, tasks, mkdir } from './core.mjs'
+import { roles, board, git, hermes, ensureGateway, kanban, json, readRegistry, register, tasks, mkdir } from './core.mjs'
 import { snapshot, resolveRevision } from './snapshot.mjs'
 import { sandbox } from './workspace.mjs'
 
 import {repository,checkout,validateCheckout} from './repository.mjs'
 import {gate} from './verification.mjs'
 import {memory,onboard} from './memory.mjs'
-import {flows,skills,createFlow,resumeState,refresh,selectSkills,deliver} from './workflows.mjs'
+import {agentReady as profileReady,login,needsCopilotLogin} from './agents.mjs'
+import {intent} from './routing.mjs'
+import {flows,progress,createFlow,resumeState,refresh,selectSkills,deliver} from './workflows.mjs'
 process.umask(0o077)
 const help = `Stackato · Hermes project agents
-  stackato projects | doctor | register <project> <repo>
+  stackato projects | doctor | login [role] | register <project> <repo>
+  stackato task <project> "request" [--preview | --hold] [--push]
+  stackato progress <project> <card>
   stackato <action> <project> "request" [--base REF] [--working] [--nuget] [--hold] [--preview]
   stackato status <project> [card] | dispatch <project> | resume <project> <card>
   stackato path <project> <card> | diff <project> <card> | push <project> <card>
@@ -30,26 +34,16 @@ Coding tasks run Developer commands with host account permissions in a new Git w
 --in-place edits your current checkout. --push publishes the approved commit to origin.
 --snapshot keeps Developer offline in a private copy. Requests go to the configured model on dispatch.`
 
-function profileReady(role){
-  const dir=join(profiles,'stackato-'+role)
-  const plugin=join(dir,'plugins/stackato-guard')
-  try {
-    const config=json(join(dir,'config.yaml'))
-    const runtime=json(join(plugin,'runtime.json'))
-    return runtime.tasks===tasks&&runtime.role===role&&runtime.worker===join(source,'scripts/worker.mjs')&&
-      read(join(plugin,'__init__.py'))===read(join(source,'scripts/hermes_plugin.py'))&&
-      config.plugins.enabled.includes('stackato-guard')&&config.platform_toolsets.cli.includes('stackato')&&
-      config.memory.memory_enabled===false&&config.memory.user_profile_enabled===false&&
-      existsSync(join(dir,'SOUL.md'))&&skills.every(s=>existsSync(join(dir,'skills',s,'SKILL.md')))
-  } catch{return false}
-}
 function doctor(projects) {
   const boards=JSON.parse(hermes('kanban','boards','list','--json'))
   let errors=0
   function check(ok,label){ console.log(ok?'OK':'FAIL',label); if(!ok) errors++ }
+  const missing=[]
   for (const role of roles) {
     const name='stackato-'+role
-    check(profileReady(role),name)
+    const ready=profileReady(role)
+    check(ready,name)
+    if(ready&&needsCopilotLogin(role)) missing.push(role)
   }
   for (const [id,{repo}] of Object.entries(projects)) {
     const ok=existsSync(join(repo,'.git')) && boards.some(b=>b.slug===board(id))
@@ -62,13 +56,14 @@ function doctor(projects) {
     check(test.status===0 && !existsSync(join(temp,'forbidden')),'Bubblewrap read-only workspace')
   } finally {rmSync(temp,{recursive:true})}
   console.log('Coding tasks: full Developer host access in a real Git worktree. --in-place selects your checkout.')
+  if(missing.length) console.log('WARN No local Copilot login detected for',missing.join(', '),'· stackato login')
   console.log('Local checks only. Model authorization and live inference are not tested.')
   if(errors) process.exitCode=1
 }
 
 function dispatch(id) {
   if(!roles.every(profileReady)) throw Error('Stackato installation incomplete. Run the installer before dispatch.')
-  hermes('gateway','ensure','--json')
+  ensureGateway()
   const result=JSON.parse(kanban(id,'dispatch','--max','1','--json'))
   if(result.spawned.length) for(const item of result.spawned) console.log('Dispatched',item.task_id,item.assignee)
   else console.log('No new worker started. Check board status and pending handoffs.')
@@ -82,6 +77,7 @@ function main() {
   }})
   const projects=readRegistry()
   if(!action || options.help || action==='help') return console.log(help)
+  if(action==='login') return login(id)
   if(action==='doctor') return doctor(projects)
   if(action==='projects') return Object.entries(projects).forEach(([name,p])=>console.log(name,p.repo))
   if(action==='register' && id && rest.length===1) {
@@ -95,7 +91,7 @@ function main() {
   if(options.local&&action!=='onboard-project') throw Error('--local is only for onboarding.')
   if(!Object.hasOwn(projects,id)) throw Error('Choose one project ID: '+Object.keys(projects).join(', '))
   const {repo,brief}=projects[id]
-  if((options['in-place']||options.branch!==undefined||options.push||options.snapshot)&&!flows[action]?.includes('developer'))
+  if((options['in-place']||options.branch!==undefined||options.push||options.snapshot)&&action!=='task'&&!flows[action]?.includes('developer'))
     throw Error('Use repository options with build, fix-bug or implement-feature.')
   if(action==='status'){
     if(!rest.length) return console.log(kanban(id,'list'))
@@ -116,7 +112,7 @@ function main() {
     return
   }
   if(action==='dispatch') return options.preview?console.log('Would dispatch',id):dispatch(id)
-  if(['resume','resume-task','path','diff','evidence','push'].includes(action)){
+  if(['progress','resume','resume-task','path','diff','evidence','push'].includes(action)){
     const card=rest[0]
     if(!/^t_[a-z0-9_-]+$/i.test(card)) throw Error('Specify a Hermes card ID.')
     const {task}=JSON.parse(kanban(id,'show',card,'--json'))
@@ -126,6 +122,10 @@ function main() {
     const info=json(join(dirname(workspace),'task.json'))
     if(info.id!==id) throw Error('Project mismatch.')
     validateCheckout(info)
+    if(action==='progress'){
+      if(!info.cards?.[card]) throw Error('Unknown task card.')
+      return console.log(JSON.stringify(progress(info,refresh(info,false)),null,2))
+    }
     const cwd=checkout(info)
     if(action==='path') return console.log(cwd)
     if(action==='diff'){
@@ -160,12 +160,16 @@ function main() {
     if(!options['no-dispatch']) dispatch(id)
     return
   }
-  if(!Object.hasOwn(flows,action)) throw Error(help)
+  if(action!=='task'&&!Object.hasOwn(flows,action)) throw Error(help)
   const request=rest.join(' ').trim()||({'onboard-project':'Discover project rules and verify onboarding sources.',
     'review-change':'Review the selected changes against documented behavior.',
     'verify-change':'Verify the candidate against registered checks.'})[action]
   if(!request) throw Error(help)
-  const stages=flows[action]
+  const routing=action==='task'?intent(id,projects[id],request):null
+  const stages=routing?['orchestrator',...flows[routing.suggested]]:flows[action]
+  if(routing?.push) options.push=true
+  if(routing&&options.push) routing.push=true
+  if(routing) console.log('Suggested workflow:',routing.suggested,'· final report by orchestrator')
   const write=stages.includes('developer')
   const live=write&&!options.snapshot&&!options.working
   if((!live&&(options.push||options['in-place']||options.branch!==undefined))||
@@ -175,6 +179,7 @@ function main() {
   const head=resolveRevision(repo,'HEAD')
   const base=options.base?resolveRevision(repo,options.base):head
   console.log(id,'→',board(id),'→',stages.join(' → '),write?'→ reviewer':'· read-only')
+  if(routing) console.log('Permitted workflows:',routing.allowed.join(', '))
   console.log('Input:',head,'· base:',base,options.working?'+ tracked edits':'')
   if(live) console.log('Developer: full host permissions ·',options['in-place']?'current checkout '+repo:'Git worktree '+(options.branch||'on a new codex/ branch'),options.push?'· push approved commit to origin':'')
   else if(write) console.log('Developer: isolated snapshot')
@@ -185,13 +190,13 @@ function main() {
     if(options.local) return
   }
   if(options.preview){
-    for(const role of stages) console.log(role,selectSkills({id,request,action},role).join(', '))
+    for(const role of stages) console.log(role,selectSkills({id,request,action,workflow:routing?.suggested},role).join(', '))
     return console.log(brief+'\n'+request)
   }
   for(const role of [...stages,...(write?['reviewer']:[])])
     if(!profileReady(role)) throw Error('Run the Stackato installer first.')
   const input=live?repository(id,repo,head,options):snapshot(id,repo,{...options,write})
-  const info={...input,action,request,cards:{}}
+  const info={...input,action,request,cards:{},intent:routing||undefined}
   console.log('Workspace:',checkout(info),info.branch||'')
   createFlow(info,options.hold)
   if(!options.hold&&!options['no-dispatch']) dispatch(id)

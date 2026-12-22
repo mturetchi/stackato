@@ -21,13 +21,30 @@ export const save = (file,value) => {
 }
 export const mkdir = dir => mkdirSync(dir, {recursive:true, mode:0o700})
 export const git = (cwd,...args) => execFileSync('git',['-c','core.hooksPath=/dev/null',...args], {cwd,encoding:'utf8',maxBuffer:64*1024*1024}).trim()
-export function hermes(...args) {
+function runtimeEnv() {
   mkdir(home)
   const env = {...process.env, COLUMNS:'220'}
   for (const key of Object.keys(env)) {
     if (/^HERMES_(KANBAN_|HOME$|PROFILE)/.test(key)) delete env[key]
   }
-  return execFileSync('hermes',['-p','default',...args], {env, cwd:home,encoding:'utf8',maxBuffer:16*1024*1024}).trim()
+  return env
+}
+export function ensureGateway(){
+  // A full gateway ensure can replace a session owner and start the user's
+  // messaging adapters. The embedded Kanban dispatcher also runs in session mode.
+  const options={env:runtimeEnv(),cwd:home,encoding:'utf8'}
+  const runtime=JSON.parse(execFileSync('hermes',['--print-runtime-command'],options))
+  const bootstrap=runtime.pop()
+  if(!bootstrap.includes('runpy.run_module(')) throw Error('Unrecognized Hermes runtime bootstrap.')
+  const command=bootstrap.split('runpy.run_module(')[0]+[
+    'from hermes_cli.gateway_runtime import ensure_gateway_runtime',
+    'result=ensure_gateway_runtime(os.environ["HERMES_HOME"],idle_exit=True,sessions_only=True,replace_existing=False)',
+    'sys.exit(0 if result.state=="ready" else "Gateway unavailable: "+str(result.state))'
+  ].join('; ')
+  execFileSync(runtime[0],[...runtime.slice(1),command],options)
+}
+export function hermes(...args) {
+  return execFileSync('hermes',['-p','default',...args], {env:runtimeEnv(), cwd:home,encoding:'utf8',maxBuffer:16*1024*1024}).trim()
 }
 export const kanban = (id,...args) => hermes('kanban','--board',board(id),...args)
 export function register(projects,id,path,brief) {
