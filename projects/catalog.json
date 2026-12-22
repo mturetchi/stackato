@@ -1,0 +1,26 @@
+{
+  "hermes-style": {
+    "directory": "hermes-style",
+    "brief": "AutoDev infrastructure. Read README.md, docs/design-pack/roles-and-phases.md and the relevant profile, distribution or skill. Check the installed release separately from source. Inspect tests/engineering and tests/engineering/hermes_routes.py where present. Never install candidate profiles, operate the gateway or change the deployment host from a task."
+  },
+  "feed-monitor": {
+    "directory": "FXFeedMonitor",
+    "brief": "Broker feed monitoring. Read AGENTS.md and docs/ai/index.md, then docs/ai/documentation-map.json and the affected flow. No Python or application SQL. Use C#/.NET 11 and EF Core. Separate live alerts from shadow evaluation and isolate broker account, symbol, tenant and source revision. Review docs, diagrams and inventories with every code change. Required documentation check: npm --prefix docs/tooling run check. For policy changes start with dotnet test tests/FXM.Tests --filter FullyQualifiedName~ShadowQuotePolicyTests. Windows terminal acceptance is separate."
+  },
+  "fxmaniacs": {
+    "directory": "fxmaniacs",
+    "brief": "Quote gateway and MT5 feeder. Read README.md and docs/mt5-quotes-feeder.md. Check symbol mapping, single markup application, market depth, protocol compatibility, configuration changes and reconnection. Portable check: dotnet test MT5CryptoFeeder.Tests -c Release --filter FullyQualifiedName~FeedClientTests. The launcher packaging test needs a built artifact. Windows x64 and real MT5 are separate acceptance steps. The full solution references an external Huobi project."
+  },
+  "myidhub": {
+    "directory": "myidhub",
+    "brief": "KYC and identity. The solution is MyIDHub/MyID.sln. Read MyIDHub/docs/webkyc-integration.md and MyIDHub/docs/myid-webhook-example.md when relevant. Verify legacy configurations, nullable fields, roles, translations, webhook retries and single effects. Use synthetic fixtures only. No identity values, document images or TINs in output. Unit tests target net5.0. Report runtime gaps separately."
+  },
+  "vivai-chat": {
+    "directory": "chatgroupmoderator",
+    "brief": "Vivai Chat. Read AGENTS.md, docs/project/architecture-overview.md and applicable local skills. Protect DiscussionBot.Persistence/Migrations and ChatBotDbContextModelSnapshot.cs, including generation. Hand off the exact developer command. Check cache concurrency, duplicate effects, Temporal compatibility and affected E2E case IDs. For Jira use docs/project/runbooks/jira-to-pr.md as guidance only. Target development for PR work. Native review and validated Affected Areas remain separate requirements."
+  },
+  "vivai-va": {
+    "directory": "va-viv",
+    "brief": "Virtual Assistant. Read root and nearest AGENTS.md files. Distinguish AgentRuntime and Temporal from legacy n8n. For diagnostics read docs/qa-diagnostics-mcp.md and use tests/QADiagnostics/VirtualAssistant.QADiagnostics.Tests. Preserve effective time window, source gaps and stable IDs. For scenarios read qa/README.md. Review docs/diagrams and affected documents. Choose the PR base from the task. Follow va-ef-migrations for requested scaffolding, distinguish AI and Messaging, never apply to a shared database. Native PR review remains separate."
+  }
+}

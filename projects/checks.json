@@ -1,0 +1,11 @@
+{
+  "feed-monitor": {
+    "shadow-policy": {"dotnet":"tests/FXM.Tests","filter":"ShadowQuotePolicyTests","boundary":true},
+    "docs": {"docs":true}
+  },
+  "fxmaniacs": {"feeder":{"dotnet":"MT5CryptoFeeder.Tests","filter":"FeedClientTests"}},
+  "myidhub": {"application":{"dotnet":"MyIDHub/MyIDHub.Application.UnitTests"}},
+  "vivai-chat": {"discussion":{"dotnet":"DiscussionBot.Tests"}},
+  "vivai-va": {"diagnostics":{"dotnet":"tests/QADiagnostics/VirtualAssistant.QADiagnostics.Tests","filter":"InvestigationContractTests"}},
+  "hermes-style": {"policy":{"unittest":"tests/engineering/test_policy.py"}}
+}

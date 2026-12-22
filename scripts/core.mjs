@@ -1,0 +1,45 @@
+import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { renameSync, readFileSync, mkdirSync, writeFileSync, realpathSync, existsSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { resolve, join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+export const source = dirname(dirname(fileURLToPath(import.meta.url)))
+export const home = join(homedir(), '.local/share/stackato')
+export const tasks = join(home, 'tasks')
+export const registry = join(home, 'projects.json')
+export const profiles = join(homedir(), '.hermes/profiles')
+export const roles = ['orchestrator','architect','developer','reviewer','qa','analyst','designer','devops']
+export const board = id => 'stackato-' + id
+export const read = file => readFileSync(file,'utf8')
+export const json = file => JSON.parse(read(file))
+export const save = (file,value) => {
+  const temp=file+'.'+randomUUID()
+  writeFileSync(temp, JSON.stringify(value,null,2)+'\n', {mode:0o600})
+  renameSync(temp,file)
+}
+export const mkdir = dir => mkdirSync(dir, {recursive:true, mode:0o700})
+export const git = (cwd,...args) => execFileSync('git',['-c','core.hooksPath=/dev/null',...args], {cwd,encoding:'utf8',maxBuffer:64*1024*1024}).trim()
+export function hermes(...args) {
+  mkdir(home)
+  const env = {...process.env, COLUMNS:'220'}
+  for (const key of Object.keys(env)) {
+    if (/^HERMES_(KANBAN_|HOME$|PROFILE)/.test(key)) delete env[key]
+  }
+  return execFileSync('hermes',['-p','default',...args], {env, cwd:home,encoding:'utf8',maxBuffer:16*1024*1024}).trim()
+}
+export const kanban = (id,...args) => hermes('kanban','--board',board(id),...args)
+export function register(projects,id,path,brief) {
+  if (!/^[a-z][a-z0-9-]{0,38}$/.test(id) || ['fxm','vivai','constructor'].includes(id)) throw Error('Choose an unambiguous lowercase project ID.')
+  const repo = realpathSync(resolve(path))
+  if (git(repo,'rev-parse','--show-toplevel') !== repo) throw Error('Supply the repository root.')
+  if (Object.hasOwn(projects,id) && projects[id].repo !== repo) throw Error('Project ID already bound to another repository.')
+  const boards = JSON.parse(hermes('kanban','boards','list','--json'))
+  if (!boards.some(b=>b.slug===board(id))) {
+    hermes('kanban','boards','create',board(id),'--name','Stackato · '+id)
+  } else if (!Object.hasOwn(projects,id)) throw Error('Existing board has no local registration: '+board(id))
+  projects[id] = {repo, brief: brief ?? projects[id]?.brief ?? 'Inspect repository instructions and documented build/test commands before acting.'}
+  save(registry,projects)
+}
+export function readRegistry() { return existsSync(registry) ? json(registry) : {} }
