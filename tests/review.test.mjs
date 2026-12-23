@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
+import { mkdirSync, symlinkSync, existsSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { git } from '../scripts/core.mjs'
@@ -470,4 +470,66 @@ test('Revision-based comments recheck both MCP tips, Git tips and repository ide
   assert.equal(send({}).commentId, 27)
   assert.equal(sent[0][4].head, d.head)
   assert.equal(sent[0][4].base, d.comparison.destinationHead)
+})
+
+test('New files get inline comments and old Overview receipts prevent reposting', (t) => {
+  const { load, report, deps, sent } = complete(t)
+  report.data.findings[0].location = 'new:1'
+  const detail = load(),
+    f = detail.review.findings[0]
+  assert.deepEqual(f.anchor, { path: 'new', line: 1 })
+  assert.equal(f.eligible, true)
+  const oldId = createHash('sha256')
+    .update(JSON.stringify([detail.comparison.url, detail.head, null, f.body]))
+    .digest('hex')
+  const oldPath = join(deps.dir, oldId + '.json')
+  mkdirSync(deps.dir)
+  for (const receipt of [{ pending: true }, { commentId: 77, at: 123 }]) {
+    writeFileSync(oldPath, JSON.stringify(receipt))
+    const loaded = load(),
+      prior = loaded.review.findings[0]
+    assert.equal(prior.overview, true)
+    assert.equal(prior.eligible, false)
+    assert.equal(prior.posted, receipt.commentId)
+    assert.equal(prior.pending, receipt.pending)
+    assert.throws(() => postFinding(loaded, f.id, deps))
+    assert.throws(() => postFinding(loaded, oldId, deps))
+  }
+  assert.equal(sent.length, 0)
+  rmSync(oldPath)
+  assert.equal(postFinding(load(), f.id, deps).commentId, 27)
+  assert.deepEqual(sent[0][2], { path: 'new', line: 1 })
+})
+
+test('File comments stay on the changed file and missing paths, binary or invalid lines stay local', (t) => {
+  const { load, report, deps, sent } = complete(t)
+  const snapshot = load()
+  const root = snapshot.workspace
+  writeFileSync(join(root, 'file'), 'old\nadded\n')
+  writeFileSync(join(root, 'new'), 'first\nlast')
+  writeFileSync(join(root, 'binary'), Buffer.from([0, 1, 2]))
+  symlinkSync('new', join(root, 'link'))
+  report.data.findings = [
+    'file:1',
+    'file:2',
+    'new:2',
+    'new:3',
+    'missing:1',
+    'binary:1',
+    'link:1',
+    '../file:1',
+  ].map((location) => ({ location, finding: 'Example' }))
+  const detail = load(),
+    [file, changed, added, ...bad] = detail.review.findings
+  assert.deepEqual(file.anchor, { path: 'file' })
+  assert.deepEqual(changed.anchor, { path: 'file', line: 2 })
+  assert.deepEqual(added.anchor, { path: 'new', line: 2 })
+  for (const f of bad) {
+    assert.equal(f.eligible, false)
+    assert.equal(f.anchor, undefined)
+    assert.throws(() => postFinding(detail, f.id, deps))
+  }
+  assert.equal(sent.length, 0)
+  postFinding(detail, file.id, deps)
+  assert.deepEqual(sent[0][2], { path: 'file' })
 })

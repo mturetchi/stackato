@@ -1,6 +1,18 @@
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
-import { existsSync, readFileSync, writeFileSync, unlinkSync, mkdtempSync, rmSync } from 'node:fs'
+import {
+  existsSync,
+  readFileSync,
+  writeFileSync,
+  unlinkSync,
+  mkdtempSync,
+  rmSync,
+  realpathSync,
+  lstatSync,
+  openSync,
+  readSync,
+  closeSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -60,20 +72,44 @@ function parseLocation(value) {
   if (!m || m[1].startsWith('/') || m[1].split('/').some((p) => !p || p === '..' || p === '.')) return
   return { path: m[1], line: Number(m[2]) }
 }
-function anchorFor(info, location) {
-  const pos = parseLocation(location)
-  if (!pos) return
-  const diff = git(
-    info.workspace,
-    'diff',
-    '--no-ext-diff',
-    '--no-textconv',
-    '--unified=0',
-    '--',
-    ':(literal)' + pos.path,
-  )
-  for (const [, first, count] of diff.matchAll(/^@@ -[\d,]+ \+(\d+)(?:,(\d+))? @@/gm)) {
-    if (pos.line >= Number(first) && pos.line < Number(first) + Number(count ?? 1)) return pos
+function lineCount(path) {
+  const fd = openSync(path, 'r')
+  try {
+    const block = Buffer.allocUnsafe(65536)
+    let count = 0,
+      length,
+      last = 10
+    while ((length = readSync(fd, block))) {
+      const bytes = block.subarray(0, length)
+      if (bytes.includes(0)) return 0
+      for (let i = bytes.indexOf(10); i !== -1; i = bytes.indexOf(10, i + 1)) count++
+      last = bytes[length - 1]
+    }
+    return count + Number(last !== 10)
+  } finally {
+    closeSync(fd)
+  }
+}
+
+function fileAnchor(info, path) {
+  const file = join(info.workspace, path)
+  if (!existsSync(file) || realpathSync(file) !== file || !lstatSync(file).isFile()) return
+  const literal = ':(literal)' + path
+  // The private index contains the merge base. Files added by the PR appear
+  // as untracked files in the export, so every line in those files is new.
+  const added =
+    git(info.workspace, 'ls-files', '--others', '--exclude-standard', '-z', '--', literal) === path + '\0'
+  const lines = lineCount(file)
+  if (!lines) return
+  if (added) return (line) => (line <= lines ? { path, line } : undefined)
+  const diff = git(info.workspace, 'diff', '--no-ext-diff', '--no-textconv', '--unified=0', '--', literal)
+  if (!diff) return
+  const ranges = [...diff.matchAll(/^@@ -[\d,]+ \+(\d+)(?:,(\d+))? @@/gm)]
+  return (line) => {
+    if (line > lines) return
+    if (ranges.some(([, first, count]) => line >= Number(first) && line < Number(first) + Number(count ?? 1)))
+      return { path, line }
+    return { path }
   }
 }
 export function buildReport(info, state, reviewer, report, dir = receipts) {
@@ -94,11 +130,14 @@ export function buildReport(info, state, reviewer, report, dir = receipts) {
     aligned(source) &&
     review.fingerprint === state.fingerprint &&
     !state.restricted
+  const anchors = new Map()
   const findings = list
     .map(normalize)
     .filter((f) => f.problem)
     .map((f) => {
-      const anchor = comparison && anchorFor(info, f.location)
+      const pos = comparison && parseLocation(f.location)
+      if (pos && !anchors.has(pos.path)) anchors.set(pos.path, fileAnchor(info, pos.path))
+      const anchor = pos && anchors.get(pos.path)?.(pos.line)
       const body = [
         '**' + f.title + '**',
         '`' + f.location + '` · ' + info.head.slice(0, 8),
@@ -107,12 +146,18 @@ export function buildReport(info, state, reviewer, report, dir = receipts) {
       ]
         .filter(Boolean)
         .join('\n\n')
-      const id = digest(JSON.stringify([comparison?.url, info.head, anchor, body]))
+      const inlineId = digest(JSON.stringify([comparison?.url, info.head, anchor, body]))
+      // Earlier releases sent unanchored comments. Preserve their confirmed
+      // and pending receipts so recalculating a location cannot resend them.
+      const overviewId = digest(JSON.stringify([comparison?.url, info.head, null, body]))
+      const overview = existsSync(receiptFile(overviewId, dir))
+      const id = overview ? overviewId : inlineId
       const path = receiptFile(id, dir)
       const receipt = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null
       const eligible =
         current &&
-        !!parseLocation(f.location) &&
+        !!anchor &&
+        !overview &&
         body.length <= 4000 &&
         !/-----BEGIN |bearer\s+\S+|(?:password|token|secret|api[_-]?key)\s*[:=]\s*\S+|[\x00-\x08]/i.test(body)
       return {
@@ -120,8 +165,10 @@ export function buildReport(info, state, reviewer, report, dir = receipts) {
         body,
         id,
         anchor,
+        overview,
         eligible,
         posted: receipt?.commentId,
+        locationUnverified: receipt?.locationUnverified,
         postedAt: receipt?.at,
         pending: receipt?.pending,
       }
@@ -355,6 +402,7 @@ export function postFinding(
     throw Error('A post is in progress or unconfirmed. Check Bitbucket before retrying.')
   }
   if (existsSync(path)) return existing()
+  if (!finding.anchor) throw Error('Posting paused. No verified inline location for this finding.')
   const status = checkRemote(detail, target, repo, read, tips, false)
   if (!status.current) throw Error(status.message)
   // Reserve before sending. A lost write response must never cause an automatic duplicate.
@@ -376,7 +424,11 @@ export function postFinding(
     }
     if (!Number.isSafeInteger(receipt?.commentId) || receipt.commentId <= 0)
       throw Error('Comment not confirmed.')
-    const record = { commentId: receipt.commentId, at: Date.now() }
+    const record = {
+      commentId: receipt.commentId,
+      at: Date.now(),
+      locationUnverified: receipt.locationUnverified,
+    }
     save(path, record)
     return record
   } catch (e) {

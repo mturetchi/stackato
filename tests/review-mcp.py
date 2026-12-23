@@ -43,7 +43,8 @@ class Session:
         else:
             assert name=="executeWrite" and args["name"]=="addBitbucketRepoPullRequestComment"
             self.writes.append(args["inputs"])
-            value={"id":44}
+            assert args["responseFields"] == ["id", "inline.path", "inline.to"]
+            value={"id":44, "inline":{"path":args["inputs"]["inlinePath"],"to":args["inputs"].get("inlineToLine")}}
         return SimpleNamespace(structured_content={"data":value})
 
 
@@ -81,10 +82,22 @@ async def test():
     assert (await run(session,target))["id"]==5
     assert (await run(session,target,{**comment,"sha256":"moved"}))["rejected"]
     assert not session.writes
-    assert (await run(session,target,comment))["commentId"]==44
+    assert await run(session,target,comment)=={"commentId":44, "locationUnverified":False}
     assert session.writes==[{**target,"content":"Example","inlinePath":"file.txt","inlineToLine":5}]
-    await run(session,target,{**comment,"anchor":None})
-    assert session.writes[-1]=={**target,"content":"Example"}
+    for missing in (None, {}, {"path":"../file.txt"}, {"path":"file.txt","line":0}):
+        assert (await run(session,target,{**comment,"anchor":missing}))["rejected"]
+    assert len(session.writes)==1
+    result = await run(session,target,{**comment,"anchor":{"path":"file.txt"}})
+    assert not result["locationUnverified"]
+    assert session.writes[-1]=={**target,"content":"Example","inlinePath":"file.txt"}
+
+    class MissingLocation(Session):
+        async def call_tool(self, name, args):
+            if name == "executeWrite":
+                return SimpleNamespace(structured_content={"data":{"id":45}})
+            return await super().call_tool(name,args)
+
+    assert await run(MissingLocation(),target,comment)=={"commentId":45,"locationUnverified":True}
 
     class Large(Session):
         async def call_tool(self, name, args):

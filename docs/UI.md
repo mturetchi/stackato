@@ -54,7 +54,7 @@ Empty, mismatched, filtered or incomplete comparisons stop before assignment. Fo
 
 A completed review shows the verdict, numbered findings, locations and fixes in chat and in **Changes & review**. Expand the checks and verification gaps for details. Older reports can use the Orchestrator’s structured findings when they match the reviewed comparison.
 
-Select **Preview comments** to see the exact Markdown and destination of each comment. Deselect any items to omit. Select **Post** to send the remaining comments to Bitbucket. Findings on changed lines appear inline. Other findings include a file reference in a general PR comment. Each comment is independent. Canceling before confirmation sends nothing.
+Select **Preview comments** to see the exact Markdown and destination of each comment. Deselect any items to omit. Select **Post** to send the remaining comments to Bitbucket. Changed lines, including lines in newly added files, receive inline comments. A finding on an unchanged line in a modified file gets a file-level comment. Findings without a verified location stay local. Earlier Overview comments retain their receipts and are excluded from subsequent batches. Canceling before confirmation sends nothing.
 
 The preview checks the current Bitbucket revisions before enabling **Post**. If either branch moved, **Review latest revision** opens a read-only re-review in the original conversation. Repeated clicks reuse the replacement request. Confirm the updated comments after the new report is ready.
 
