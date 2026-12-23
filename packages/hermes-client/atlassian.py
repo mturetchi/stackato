@@ -206,7 +206,18 @@ def error(exc):
         return "Atlassian did not authorize this sign-in. Your previous connection is unchanged."
     if isinstance(exc, (KeyError, TypeError, ValueError)):
         return "Unexpected MCP response. Verify access in Settings."
-    return "Connect Atlassian in Settings, complete browser consent and retry."
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    if status == 401:
+        return "Atlassian rejected the session. Reconnect in Settings."
+    if status == 403:
+        return "Atlassian denied access. Check account and repository permissions."
+    if status == 429:
+        return "Atlassian rate limit reached. Wait before retrying."
+    if isinstance(status, int) and 500 <= status < 600:
+        return f"Atlassian service unavailable (HTTP {status})."
+    if isinstance(exc, TimeoutError):
+        return "Atlassian request timed out."
+    return "Atlassian connection failed. Check the connection in Settings if the problem persists."
 
 
 if __name__ == "__main__":

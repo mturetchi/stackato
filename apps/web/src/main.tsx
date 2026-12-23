@@ -2,6 +2,7 @@ import { ConversationHistory, ConversationRow, RemoveConversation } from './Conv
 import { RunActivity } from './RunActivity'
 import { PullRequests } from './PullRequests'
 import type { PullRequest } from '../../../packages/contracts/index'
+import { chatTurns } from './timeline'
 import { ReviewReport } from './Review'
 import { createRoot } from 'react-dom/client'
 import { useState, useEffect, useRef, type ReactNode } from 'react'
@@ -127,6 +128,7 @@ function Welcome({
 }
 function Preview({
   row,
+  linked,
   cards,
   reload,
   comparison,
@@ -135,6 +137,7 @@ function Preview({
   settings,
 }: {
   row: RequestRow
+  linked: boolean
   cards: Card[]
   reload: () => void
   comparison?: Detail['comparison']
@@ -144,6 +147,9 @@ function Preview({
 }) {
   const { plan, stage } = row
   const prFailure = stage === 'review-error'
+  const legacyMcpFailure =
+    prFailure &&
+    row.error === 'Atlassian MCP · Connect Atlassian in Settings, complete browser consent and retry.'
   const retry = prFailure || stage === 'setup'
   const blocked = cards.find((c) => c.status === 'blocked')
   const status = blocked
@@ -180,7 +186,8 @@ function Preview({
         />
       </div>
       <Stamp at={row.at} label="Requested" />
-      <p className="mt-2 whitespace-pre-wrap break-words">{row.text}</p>
+      {!linked && <p className="mt-2 whitespace-pre-wrap break-words">{row.text}</p>}
+      {prFailure && !row.card && <p className="mt-2">Review did not start. No Kanban card was created.</p>}
       {plan.chatModel && (
         <p className="text-xs">
           Orchestrator · {plan.chatModel.model} · {plan.chatModel.effort} · {plan.chatModel.reason}
@@ -247,7 +254,13 @@ function Preview({
           )}
         </div>
       )}
-      {row.error && <p className="warning mt-2">{row.error}</p>}
+      {row.error && (
+        <p className="warning mt-2">
+          {legacyMcpFailure
+            ? 'Atlassian MCP could not load the PR. Retry first. If the problem persists, check the connection in Settings.'
+            : row.error}
+        </p>
+      )}
       {retry && (
         <div className="flex gap-2 mt-3">
           {!prFailure && <Button onClick={settings}>Open setup</Button>}
@@ -337,7 +350,8 @@ function App({ prefs }: { prefs: any }) {
   })
   const data = thread.data
   const active = data?.requests.some((r) => r.active)
-  const current = data?.requests.filter((r) => r.card).at(-1)?.card
+  const latest = data?.requests.findLast((r) => r.stage !== 'chat' || r.error)
+  const current = latest?.card
   const key = page === 'changes' ? chosen || current || board[0]?.id || '' : current || ''
   const details = useQuery({
     queryKey: ['detail', key],
@@ -530,7 +544,7 @@ function App({ prefs }: { prefs: any }) {
   ))
   const openHistory = () => setHistory(true)
   const activeCount = board.filter((x) => x.status === 'running').length
-  const requestCards = data?.requests.filter((r) => r.stage !== 'chat' || r.error) || []
+
   function body(): ReactNode {
     if (page === 'projects') return <Projects list={list} select={(p) => select(p.id)} />
     if (page === 'tasks') return <Board cards={board} select={inspect} />
@@ -571,76 +585,78 @@ function App({ prefs }: { prefs: any }) {
             <Empty>{thread.isPending ? 'Opening conversation…' : 'Conversation unavailable'}</Empty>
           ) : (
             <div className="messages">
-              {data.messages.map((m, i) => (
-                <div key={i} className={'message ' + m.role}>
-                  {m.role === 'assistant' && (
-                    <h3>
-                      <Glyph name="orchestrator" small /> Orchestrator
-                    </h3>
-                  )}
-                  <Markdown
-                    skipHtml
-                    components={{
-                      img: () => null,
-                      a: ({ href, children }) =>
-                        /^https?:/.test(href || '') ? (
-                          <a target="_blank" rel="noreferrer" href={href}>
-                            {children}
-                          </a>
-                        ) : (
-                          <>{children}</>
-                        ),
-                    }}
-                  >
-                    {m.text}
-                  </Markdown>
-                  <Stamp at={m.at} />
-                </div>
-              ))}
-              {active && (
-                <div className="message assistant">
-                  <h3>
-                    <LoaderCircle className="spin" /> {data.tool ? 'Coordinating agents' : 'Orchestrator'}
-                  </h3>
-                  {data.stream}
-                </div>
-              )}
-              {requestCards
-                .filter((r) => !detail?.review || r.card !== key)
-                .map((r) => (
-                  <Preview
-                    row={r}
-                    cards={
-                      r.card && r.card === key && detail
-                        ? detail.cards
-                        : board.filter((c) => c.root === r.card)
-                    }
-                    comparison={r.card === key ? detail?.comparison : undefined}
-                    reload={() => {
-                      setMode('task')
-                      choose(r.text)
-                    }}
-                    key={r.id}
-                    action={action}
-                    inspect={inspect}
-                    settings={() => configure(staff.find((a) => !a.auth)?.role)}
-                  />
-                ))}
-              {detail?.review && (
-                <>
-                  <ReviewReport task={key} detail={detail} key={key} openReview={openReview} />
-                  <Button variant="secondary" size="sm" onClick={() => inspect(key)}>
-                    View assignment <ArrowRight />
-                  </Button>
-                </>
-              )}
-              {!detail?.review && detail?.cards.at(-1)?.result && (
-                <div className="box">
-                  <h3>Assignment report</h3>
-                  <Stamp at={detail.cards.at(-1)?.ended} />
-                  <p className="whitespace-pre-wrap mt-3">{detail.cards.at(-1)?.result}</p>
-                </div>
-              )}
+              {chatTurns(data).map(({ messages, request: r }, index) => {
+                const result = r?.card && r.card === key ? detail : undefined
+                return (
+                  <section className="chat-turn" key={r?.id ?? 'transcript-' + index}>
+                    {messages.map((m, i) => (
+                      <div key={i} className={'message ' + m.role}>
+                        {m.role === 'assistant' && (
+                          <h3>
+                            <Glyph name="orchestrator" small /> Orchestrator
+                          </h3>
+                        )}
+                        <Markdown
+                          skipHtml
+                          components={{
+                            img: () => null,
+                            a: ({ href, children }) =>
+                              /^https?:/.test(href || '') ? (
+                                <a target="_blank" rel="noreferrer" href={href}>
+                                  {children}
+                                </a>
+                              ) : (
+                                <>{children}</>
+                              ),
+                          }}
+                        >
+                          {m.text}
+                        </Markdown>
+                        <Stamp at={m.at} />
+                      </div>
+                    ))}
+                    {r?.active === 1 && (
+                      <div className="message assistant">
+                        <h3>
+                          <LoaderCircle className="spin" />{' '}
+                          {data.tool ? 'Coordinating agents' : 'Orchestrator'}
+                        </h3>
+                        {data.stream}
+                      </div>
+                    )}
+                    {r && !result?.review && (
+                      <Preview
+                        row={r}
+                        linked={!!messages.length}
+                        cards={result?.cards ?? (r.card ? board.filter((c) => c.root === r.card) : [])}
+                        comparison={result?.comparison}
+                        reload={() => {
+                          setMode('task')
+                          choose(r.text)
+                        }}
+                        action={action}
+                        inspect={inspect}
+                        settings={() => configure(staff.find((a) => !a.auth)?.role)}
+                      />
+                    )}
+                    {result?.review && (
+                      <>
+                        <ReviewReport task={key} detail={result} key={key} openReview={openReview} />
+                        <Button variant="secondary" size="sm" onClick={() => inspect(key)}>
+                          View assignment <ArrowRight />
+                        </Button>
+                      </>
+                    )}
+                    {!result?.review && result?.cards.at(-1)?.result && (
+                      <div className="box">
+                        <h3>Assignment report</h3>
+                        <Stamp at={result.cards.at(-1)?.ended} />
+                        <p className="whitespace-pre-wrap mt-3">{result.cards.at(-1)?.result}</p>
+                      </div>
+                    )}
+                  </section>
+                )
+              })}
             </div>
           )}
         </div>

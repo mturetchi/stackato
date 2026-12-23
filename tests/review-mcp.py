@@ -9,6 +9,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 adapter = runpy.run_path(str(Path(__file__).resolve().parents[1]/'packages/hermes-client/atlassian.py'))
+assert "Reconnect" not in adapter["error"](Exception("unknown"))
+assert "timed out" in adapter["error"](TimeoutError())
+for status, expected in [(401, "Reconnect"), (403, "denied"), (429, "rate limit"), (503, "unavailable")]:
+    failure = Exception("private details")
+    failure.response = SimpleNamespace(status_code=status)
+    assert expected in adapter["error"](ExceptionGroup("MCP", [failure]))
+
 target = dict(workspaceId="team", repoId="example", prId=5)
 comment = dict(body="Example", anchor={"path":"file.txt","line":5},
                sha256=hashlib.sha256(b"fixture").hexdigest())
