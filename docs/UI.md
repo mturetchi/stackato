@@ -18,6 +18,8 @@ Select a repository, then choose **New request**. Enter sends and Shift+Enter ad
 
 **Project chats** lists all conversations for the selected project. Choose **All conversations** or press **Ctrl+K** to search saved titles, PR numbers and latest request previews, or filter by project. Selecting a chat opens its original project at the beginning of the transcript. Use **Latest** to jump to the latest reply and results, and **Messages** to return to the beginning.
 
+Each assignment appears with the message that requested it. A review started from **Review latest revision** can have its own dated entry without a chat message. **PR preparation failed** means the review did not start. Use **Retry** on that request after resolving the error. Earlier cards remain accessible through **View assignment**.
+
 Use the trash icon beside a chat and confirm **Remove conversation** to remove it from the active list. To undo this, choose **All conversations → Removed → Restore**. Removal keeps the Hermes session, request records, tasks and review evidence. Work already running continues. Kanban assignments remain accessible under **Tasks**.
 
 - **Auto route** lets the Orchestrator coordinate requests. Direct investigation requests start read-only work automatically.

@@ -210,6 +210,10 @@ try {
   ])
   assert.ok(!('chatModel' in launches[0].preview))
   assert.equal(history.length, 4)
+  const turns = page.locator('.chat-turn')
+  assert.equal(await turns.count(), 2)
+  assert.equal(await turns.first().locator('.preview').count(), 1)
+  assert.equal(await turns.last().locator('.preview').count(), 0)
   assert.equal(launches.length, 1)
   const saved = ws.one('SELECT id FROM conversations')
   const followUp = 'the PR is updated, please perform a code review again'
@@ -459,6 +463,58 @@ try {
   console.log(
     'Review presentation, local timestamps, confirmation, cancellation, selection and persisted receipt passed.',
   )
+  // A failed re-review must not borrow an older card, report or activity panel.
+  const yesterday = Date.now() - 86400000
+  const today = Date.now()
+  const url = 'https://bitbucket.org/fixture/test/pull-requests/226'
+  const plan = { suggested: 'review-change', roles: ['orchestrator', 'reviewer'], target: { prId: 226 } }
+  const latest = crypto.randomUUID()
+  await page.route('**/api/conversations/' + saved.id, (route) =>
+    route.fulfill({
+      json: {
+        messages: [
+          { role: 'user', text: 'Review the PR', at: yesterday + 10 },
+          { role: 'assistant', text: 'Original review', at: yesterday + 20 },
+          { role: 'user', text: 'Review again\n' + url, at: today + 10 },
+          { role: 'assistant', text: 'Scheduling is unconfirmed', at: today + 20 },
+        ],
+        requests: [
+          {
+            id: 'original',
+            at: yesterday,
+            text: 'Review the PR',
+            stage: 'assigned',
+            card: 'feed-monitor~t_browser',
+            plan,
+          },
+          {
+            id: latest,
+            at: today,
+            text: 'Review again',
+            stage: 'review-error',
+            plan,
+            error: 'Atlassian MCP · Connect Atlassian in Settings, complete browser consent and retry.',
+          },
+        ],
+        stream: '',
+      },
+    }),
+  )
+  await page.reload()
+  await turns.last().getByText('PR preparation failed').waitFor()
+  await turns.first().getByText('View assignment').waitFor()
+  assert.equal(await turns.last().locator('button').getByText('View assignment').count(), 0)
+  assert.equal(await turns.last().locator('.message').count(), 2)
+  assert.equal(await review.count(), 0)
+  assert.equal(await page.getByText('Current workflow').count(), 0)
+  let retryCount = 0
+  await page.route('**/api/tasks/' + latest + '/retry', (route) => {
+    retryCount++
+    return route.fulfill({ json: {} })
+  })
+  await turns.last().getByRole('button', { name: 'Retry' }).click()
+  await turns.last().getByRole('button', { name: 'Retry', disabled: false }).waitFor()
+  assert.equal(retryCount, 1)
   assert.deepEqual(errors, [])
   console.log('Streaming, reload, separate push consent and follow-up passed.')
 } finally {
