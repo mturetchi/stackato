@@ -1,4 +1,4 @@
-import { RunActivity } from './RunActivity'
+import { AgentTimeline } from './RunActivity'
 import { ReviewReport } from './Review'
 import type { Atlassian, Provider, BenchmarkStatus } from '../../../packages/contracts/index'
 import { useState, lazy, Suspense, useEffect, useLayoutEffect } from 'react'
@@ -664,7 +664,10 @@ export function TaskPage({
           {detail.review && <ReviewReport task={task} detail={detail} openReview={openReview} />}
           <div className="box">
             <details open={!detail.review || detail.cards.some((c) => c.status === 'running')}>
-              <summary>Agent activity · {detail.cards.length} assignments</summary>
+              <summary>
+                Agent activity · {detail.cards.length}{' '}
+                {detail.cards.length === 1 ? 'assignment' : 'assignments'}
+              </summary>
               <div className="row mt-3">
                 <h3>{pretty(detail.workflow)}</h3>
                 <span className="tag">
@@ -684,25 +687,7 @@ export function TaskPage({
                   {detail.previousReview.revision.slice(0, 8)}
                 </p>
               )}
-              {detail.cards.map((c) => (
-                <div key={c.card} className="hand">
-                  <div className="row">
-                    <span className="flex items-center gap-2">
-                      <Glyph name={c.role} small />
-                      {roleName(c.role)}
-                    </span>
-                    <Badge status={c.status} />
-                  </div>
-                  <div className="flex flex-wrap gap-x-4 mt-1">
-                    <Stamp label="Created" at={c.created} />
-                    <Stamp label="Started" at={c.started} />
-                    <Stamp label="Ended" at={c.ended} />
-                  </div>
-                  <RunActivity card={c} models={detail.models} />
-                  <p className="whitespace-pre-wrap">{c.result || c.failure || c.comment}</p>
-                  {c.comment && !c.result && !c.failure && <Stamp label="Comment" at={c.commentAt} />}
-                </div>
-              ))}
+              <AgentTimeline detail={detail} />
             </details>
             {!!detail.models?.length && (
               <details className="mt-4">

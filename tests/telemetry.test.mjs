@@ -47,9 +47,9 @@ test('A heartbeat is distinct from work. Timeline filters by run and omits paylo
   const info = { workspace: join(dir, 'repo'), cards: { a: 'reviewer' } }
   const db = new DatabaseSync(file)
   db.exec(`CREATE TABLE tasks(id,workspace_path,created_by);
- CREATE TABLE task_runs(id,task_id,profile,started_at,ended_at,error,status,last_heartbeat_at);
+ CREATE TABLE task_runs(id,task_id,profile,started_at,ended_at,error,status,last_heartbeat_at,outcome,summary);
  CREATE TABLE task_events(id,task_id,run_id,kind,payload,created_at);
- INSERT INTO task_runs VALUES(1,'a','stackato-reviewer',100,130,null,'done',129),(2,'a','stackato-reviewer',135,null,null,'running',180);
+ INSERT INTO task_runs(id,task_id,profile,started_at,ended_at,error,status,last_heartbeat_at) VALUES(1,'a','stackato-reviewer',100,130,null,'done',129),(2,'a','stackato-reviewer',135,null,null,'running',180);
  INSERT INTO task_events VALUES (1,'a',1,'heartbeat','{"note":"Investigating a regression"}',101),
  (2,'a',2,'heartbeat',null,180),(3,'b',1,'heartbeat','{"note":"unrelated"}',103),
  (4,'a',1,'heartbeat','{"note":"token=private"}',108);`)
@@ -108,4 +108,39 @@ test('Only current independent review evidence goes to the report card', () => {
   assert.equal(output.findings[0].location, 'test.cs:12')
   assert.equal(output.findings[0].problem, 'Missing guard')
   assert.equal(output.findings[0].body, undefined)
+})
+
+test('Each correction gets the reason and reviewer comments from that run only', (t) => {
+  const dir = temporary(t)
+  const file = join(dir, 'board.db')
+  const info = { workspace: join(dir, 'repo'), cards: { one: 'developer' } }
+  const db = new DatabaseSync(file)
+  db.exec(`CREATE TABLE tasks(id,workspace_path,created_by);
+  CREATE TABLE task_runs(id,task_id,profile,started_at,ended_at,error,status,last_heartbeat_at,outcome,summary);
+  CREATE TABLE task_events(id,task_id,run_id,kind,payload,created_at);
+  CREATE TABLE task_comments(id,task_id,author,created_at,body);
+  INSERT INTO task_runs VALUES
+    (1,'one','stackato-developer',100,110,NULL,'review',109,'review_requested','Implemented the fix.'),
+    (2,'one','stackato-reviewer',115,120,NULL,'ready',119,'changes_requested','F1: Reproduce with two sessions.'),
+    (3,'one','stackato-developer',121,130,NULL,'review',129,'review_requested','Added tests.'),
+    (4,'one','stackato-reviewer',135,140,NULL,'ready',139,'changes_requested','F2: Preserve the original time.');
+  INSERT INTO task_comments VALUES
+    (1,'one','stackato-reviewer',118,'First reproduction'),
+    (2,'one','stackato-reviewer',137,'Second reproduction'),
+    (3,'one','stackato-reviewer',138,'token=private'),
+    (4,'one','stackato-developer',118,'wrong author'),
+    (5,'two','stackato-reviewer',118,'wrong task'),
+    (6,'one','stackato-reviewer',145,'outside run');`)
+  db.prepare("INSERT INTO tasks VALUES('one',?,'stackato')").run(info.workspace)
+  db.close()
+  const runs = history(file, info, [], dir)
+  assert.deepEqual(
+    runs.map((r) => r.role),
+    ['developer', 'reviewer', 'developer', 'reviewer'],
+  )
+  assert.equal(runs[0].outcome, 'review_requested')
+  assert.equal(runs[1].summary, 'F1: Reproduce with two sessions.')
+  assert.deepEqual(runs[1].reviewNotes, [{ id: 1, at: 118000, text: 'First reproduction' }])
+  assert.equal(runs[3].reviewNotes[0].text, 'Second reproduction')
+  assert.doesNotMatch(JSON.stringify(runs), /private|wrong|outside run/)
 })

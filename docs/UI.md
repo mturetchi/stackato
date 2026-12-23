@@ -2,6 +2,22 @@
 
 Launch **Stackato** from the Linux application menu or desktop. It opens a local page in the default browser. The launcher starts the server when needed and passes a short-lived sign-in link. Reopen the launcher if your browser loses its session.
 
+## Task notifications
+
+Open the bell in the header to see alerts from all projects. Select a notification to open the assignment or the exact request in its conversation. **Unread** filters the list. **Mark all as read** clears the badge. Stackato keeps the latest 100 notifications in its local SQLite database.
+
+| Alert | What to do |
+|---|---|
+| Task completed | Read the final report. Completion covers the whole workflow. Check the review verdict and delivery status separately. |
+| Input needed | Read the agent's question and answer in the assignment's resume form. |
+| Confirmation needed | Review the requested permissions in the conversation. Opening the notification grants no permissions. |
+| Task blocked or stopped | Inspect the last activity and the blocker before resuming. |
+| Task error, interrupted run or failed request | Check the reason and current status. Hermes may already be retrying an interrupted run. |
+
+Linux desktop notifications are enabled by default. Use **Desktop notifications** and **Test** in the bell menu to control and verify delivery. Desktop alerts show the project, event and PR number when available. The question or error stays inside Stackato. If Linux suppresses a banner, the in-app entry remains available.
+
+The local server checks all registered boards every four seconds, including while the browser is closed. The first scan establishes a baseline without announcing old tasks. After a restart Stackato compares current states with the saved baseline. Short-lived transitions between scans can be missed. Alerts for clarification use the Hermes `needs_input` state. Stackato does not infer a stall from elapsed time or parse chat prose for questions.
+
 ## Connect the team
 
 1. Select **Set up agents**. Check the Hermes version, gateway connection and installed agent count in **Settings**. Use **Explore projects** to check the registered repositories and boards.
@@ -70,7 +86,7 @@ The server resolves the PR, authorizes the stored finding and checks the local f
 
 Open **Changes & review → Agent activity** to see each assignment. Running assignments refresh every five seconds while the page is visible. The heartbeat shows when Hermes last checked in. A separate timestamp shows the most recent work event. A fresh heartbeat alone does not imply progress.
 
-Expand **Activity & usage** for progress notes, checkpoints, grouped workspace actions, verification outcomes and compactions. The list shows the most recent events first. Previous attempts remain available under **Previous runs**. Each run shows its own model, effort and elapsed time. The token total adds the input and output counters from Hermes. Cache reads, cache writes and reasoning tokens appear separately. Compactions count recorded compression transitions and persisted summary markers. A dash indicates unavailable telemetry. The activity feed omits shell commands, tool output and private reasoning.
+Expand **Activity & usage** for progress notes, checkpoints, grouped workspace actions, verification outcomes and compactions. The list shows the most recent events first. Every attempt appears in chronological order, including repeated Developer and Reviewer runs on the same Kanban card. **Latest handoff** jumps to the most recent transfer. **Changes requested** jumps to the latest correction request. Expand **Reviewer comments** for notes from that review round. The reason comes from the completed run, while the next run shows its own start time. A handoff can precede the next agent starting. A queued assignment has no run metrics yet. Each run shows its own model, effort and elapsed time. The token total adds the input and output counters from Hermes. Cache reads, cache writes and reasoning tokens appear separately. Compactions count recorded compression transitions and persisted summary markers. A dash indicates unavailable telemetry. The activity feed omits shell commands, tool output and private reasoning.
 
 Dates and times use the browser’s local time zone. Hover over a timestamp for the full date and offset. Agent activity shows creation, start and end times. Work notes, checks, messages, model runs, comments, project memory and delivery use their own recorded times when available.
 

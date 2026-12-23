@@ -171,6 +171,47 @@ function timeline(db, run, entries, compactionTimes = []) {
   return grouped
 }
 
+// Hermes reassigns one card on each review round. A card's latest result
+// belongs to a single run and must never stand in for an earlier handoff.
+function runReport(db, run, role) {
+  const outcome = run.outcome || undefined
+  const summary = run.summary ? reportText(run.summary) : undefined
+  if (outcome !== 'changes_requested' || role !== 'reviewer' || !run.ended_at) return { outcome, summary }
+  // Hermes comments do not carry a run ID. Match the card, author and time
+  // window, excluding ambiguous same-second boundaries between two runs.
+  const reviewNotes = db
+    .prepare(
+      `
+    SELECT c.id,c.created_at,c.body FROM task_comments c
+    WHERE c.task_id=? AND c.author=? AND c.created_at BETWEEN ? AND ?
+      AND NOT EXISTS (SELECT 1 FROM task_runs other WHERE other.task_id=c.task_id
+        AND other.profile=c.author AND other.id<>?
+        AND c.created_at BETWEEN other.started_at AND coalesce(other.ended_at,c.created_at))
+    ORDER BY c.id DESC LIMIT 10`,
+    )
+    .all(run.task_id, run.profile, run.started_at, run.ended_at, run.id)
+    .reverse()
+    .map((c) => ({ id: c.id, at: c.created_at * 1000, text: reportText(c.body) }))
+  return { outcome, summary, reviewNotes }
+}
+
+function reportText(value) {
+  // Apply the existing safety filter to individual paragraphs of long reports.
+  if (typeof value !== 'string' || value.length > 32000) return note(null)
+  return value
+    .split(/\r?\n/)
+    .map((line) => {
+      if (!line.trim()) return ''
+      return line.length <= 1200
+        ? note(line)
+        : line
+            .split(/(?<=\.) +/)
+            .map(note)
+            .join(' ')
+    })
+    .join('\n')
+}
+
 export function history(file, info, checkpoints = [], root = profiles) {
   const events = activityLog(info, checkpoints)
   const decisions = info.modelHistory || []
@@ -178,7 +219,7 @@ export function history(file, info, checkpoints = [], root = profiles) {
   try {
     const runs = db
       .prepare(
-        `SELECT r.id,r.task_id,r.profile,r.started_at,r.ended_at,r.error,r.status,r.last_heartbeat_at,
+        `SELECT r.id,r.task_id,r.profile,r.started_at,r.ended_at,r.error,r.status,r.last_heartbeat_at,r.outcome,r.summary,
    (SELECT json_extract(e.payload,'$.session_id') FROM task_events e WHERE e.task_id=r.task_id AND e.run_id=r.id AND e.kind='owner_admitted' AND json_valid(e.payload) ORDER BY e.id DESC LIMIT 1) AS session
    FROM task_runs r JOIN tasks t ON t.id=r.task_id WHERE t.workspace_path=? AND t.created_by='stackato' ORDER BY r.id`,
       )
@@ -215,6 +256,7 @@ export function history(file, info, checkpoints = [], root = profiles) {
         duration: Math.max(0, Math.round((r.ended_at || Date.now() / 1000) - r.started_at)),
         error,
         ...metrics,
+        ...runReport(db, r, role),
         status: r.status,
         ended: r.ended_at ? r.ended_at * 1000 : undefined,
         heartbeat: r.last_heartbeat_at ? r.last_heartbeat_at * 1000 : undefined,

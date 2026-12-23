@@ -1479,14 +1479,14 @@ summary {
   margin: 3px 0;
 }
 .run-log summary,
-.prior-runs summary {
+.review-notes summary {
   width: fit-content;
   color: var(--muted);
   cursor: pointer;
   font-size: 12px;
 }
 .run-log summary:hover,
-.prior-runs summary:hover {
+.review-notes summary:hover {
   color: var(--accent);
 }
 .run-usage {
@@ -1539,7 +1539,7 @@ summary {
 .run-log li > span {
   color: var(--soft);
 }
-.prior-runs > div {
+.review-notes > div {
   padding: 10px 0;
 }
 .compact-run {
@@ -1725,3 +1725,137 @@ summary {
     padding: 16px;
   }
 }
+
+.bell-count {
+  position: absolute;
+  top: -3px;
+  right: -5px;
+  padding: 0 4px;
+  min-width: 16px;
+  line-height: 16px;
+  border-radius: 10px;
+  background: var(--bright);
+  color: #0a241e;
+  font-size: 10px;
+  font-weight: 700;
+}
+.modal:has(.notification-center) {
+  width: min(570px, 94vw);
+  max-height: 86dvh;
+  display: flex;
+  flex-direction: column;
+}
+.modal:has(.notification-center) h2 {
+  margin: 0;
+}
+.notification-center {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: 12px;
+  font-size: 13px;
+}
+.notification-list {
+  overflow: auto;
+  min-height: 90px;
+  border-block: 1px solid var(--line);
+  padding-block: 6px;
+}
+.notification-item {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 18px minmax(0,1fr) 16px;
+  gap: 11px;
+  text-align: left;
+  align-items: start;
+  padding: 13px 10px;
+  margin-block: 2px;
+  border-radius: 9px;
+}
+.notification-item.unread { background: color-mix(in srgb, var(--wash) 52%, transparent); }
+.notification-item:hover { background: var(--hover); }
+.notification-item i { background: var(--accent); border-radius: 50%; width: 6px; height: 6px; }
+.notification-item > svg:first-child { margin-top: 2px; color: var(--warn); }
+.notification-item.completed > svg:first-child { color: var(--accent); }
+.notification-item.error > svg:first-child { color: light-dark(#bc3434,#ff9387); }
+.notification-preview {
+  margin-top: 6px;
+  color: var(--soft);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+@media(max-width: 460px) {
+  .modal:has(.notification-center) { padding: 16px; }
+  header .project-title { max-width: 34vw; overflow: hidden; }
+}
+
+.agent-timeline { overflow-wrap: anywhere; }
+.handoff-index, .handoff-index button, .handoff-heading, .handoff-route {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.handoff-index {
+  justify-content: space-between;
+  gap: 6px 15px;
+  border-bottom: 1px solid var(--line);
+  padding: 12px 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.handoff-index button:hover { text-decoration: underline; }
+.handoff-route { color: var(--soft); font-weight: 560; }
+.handoff-route svg { color: var(--accent); }
+.handoff, .rail-handoff {
+  margin-top: 10px;
+  padding: 10px 13px;
+  border-left: 2px solid var(--edge);
+  background: color-mix(in srgb, var(--hover) 65%, transparent);
+  border-radius: 0 8px 8px 0;
+  scroll-margin-block: 20px;
+}
+.handoff-heading {
+  color: var(--muted);
+  font-size: 12px;
+  gap: 4px 10px;
+}
+.handoff-heading .stamp { margin-left: auto; }
+.handoff.review_requested, .rail-handoff { border-color: var(--accent); }
+.handoff.changes_requested, .rail-handoff.changes_requested {
+  border-color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 7%, var(--panel));
+}
+.handoff.changes_requested .handoff-heading,
+.changes_requested .handoff-route svg,
+.changes_requested .review-notes summary { color: var(--warn); }
+.handoff.changes_requested p { color: var(--soft); line-height: 1.6; }
+.handoff.changes_requested strong { color: var(--fg); }
+.review-notes { margin-top: 10px; }
+.review-notes > div { margin-top: 8px; border-top: 1px solid var(--edge); }
+.review-notes ol, .review-notes ul { list-style: revert; padding-left: 20px; }
+.review-notes li { margin-top: 10px; font-size: 13px; }
+.badge.changes_requested { color: var(--warn); background: #d38a2119; }
+.badge.review_requested { color: var(--accent); background: var(--wash); }
+.rail-handoff {
+  display: grid;
+  text-align: left;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+.rail-handoff:hover { background: var(--hover); }
+.flowstep {
+  min-width: 0;
+  text-align: left;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 3px 8px;
+  padding-inline: 4px;
+}
+.flowstep-details { grid-column: 2 / -1; }
+.flowstep .badge { max-width: 76px; white-space: normal; text-align: center; }

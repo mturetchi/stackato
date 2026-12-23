@@ -35,8 +35,31 @@ export const comment = z
   .object({ finding: z.string().regex(/^[a-f0-9]{64}$/), confirm: z.literal(true) })
   .strict()
 export const decision = z.object({ allow: z.boolean(), push: z.boolean().default(false) }).strict()
+export const notificationRead = z.union([
+  z.object({ id: z.number().int().positive() }).strict(),
+  z.object({ through: z.number().int().positive() }).strict(),
+])
+export type TaskNotification = {
+  id: number
+  project: string
+  kind: 'completed' | 'input' | 'blocked' | 'stopped' | 'error' | 'confirm'
+  title: string
+  message: string
+  at: number
+  read: boolean
+  card?: string
+  conversation?: string
+  request?: string
+}
+export type NotificationFeed = {
+  items: TaskNotification[]
+  unread: number
+  desktop: boolean
+  warning?: string
+}
 export const preferences = z
   .object({
+    desktopNotifications: z.boolean().optional(),
     theme: z.enum(['dark', 'light']).optional(),
     project: z.string().optional(),
     conversation: id.nullable().optional(),
@@ -78,6 +101,9 @@ export type ModelRun = ModelSettings & {
   reason: string
   at: string
   run?: number
+  outcome?: string
+  summary?: string
+  reviewNotes?: { id: number; at: number; text: string }[]
   duration?: number
   ended?: number
   status?: string
