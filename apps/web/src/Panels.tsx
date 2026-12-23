@@ -599,6 +599,7 @@ export function Board({ cards, select }: { cards: Card[]; select: (card: string)
 }
 export function TaskPage({
   task,
+  openReview,
   detail,
   cards,
   select,
@@ -607,6 +608,7 @@ export function TaskPage({
   back,
 }: {
   task: string
+  openReview: (conversation: string) => void
   detail?: Detail
   cards: Card[]
   select: (id: string) => void
@@ -659,7 +661,7 @@ export function TaskPage({
       )}
       {detail && (
         <>
-          {detail.review && <ReviewReport task={task} detail={detail} />}
+          {detail.review && <ReviewReport task={task} detail={detail} openReview={openReview} />}
           <div className="box">
             <details open={!detail.review || detail.cards.some((c) => c.status === 'running')}>
               <summary>Agent activity · {detail.cards.length} assignments</summary>
@@ -669,6 +671,19 @@ export function TaskPage({
                   {detail.branch || 'Read-only snapshot'} · {detail.head.slice(0, 9)}
                 </span>
               </div>
+              {detail.comparison?.verification === 'mcp-revisions' && (
+                <p className="mt-2">
+                  PR #{detail.comparison.prId} · {detail.comparison.files} files · Revisions verified via
+                  Atlassian MCP · Git comparison
+                </p>
+              )}
+              {detail.previousReview && (
+                <p className="mt-2">
+                  PR #{detail.comparison?.prId} · {detail.previousReview.titles.length} prior findings ·{' '}
+                  {detail.previousReview.files} files changed since{' '}
+                  {detail.previousReview.revision.slice(0, 8)}
+                </p>
+              )}
               {detail.cards.map((c) => (
                 <div key={c.card} className="hand">
                   <div className="row">

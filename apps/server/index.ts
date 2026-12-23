@@ -220,6 +220,15 @@ export function app(workspace: Workspace, port = 41768) {
       file: z.object({ file: z.string().min(1) }).parse(req.query).file,
     }),
   )
+  api.get('/api/tasks/:id/comment-status', async (req) =>
+    ws.run('commentStatus', { key: key.parse(params(req).id) }),
+  )
+  api.post('/api/tasks/:id/review-again', async (req) => {
+    z.object({ confirm: z.literal(true) })
+      .strict()
+      .parse(req.body)
+    return ws.reviewAgain(key.parse(params(req).id))
+  })
   api.post('/api/tasks/:id/comments', async (req) => {
     const { finding } = dto.comment.parse(req.body)
     return ws.run('comment', { key: key.parse(params(req).id), finding })

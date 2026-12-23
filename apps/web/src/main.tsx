@@ -72,7 +72,7 @@ const prompts = [
     GitPullRequest,
     'Review code',
     'Select a PR or local changes',
-    'Review the latest changes against the business rules, documentation and tests.',
+    'Review the latest changes in my local checkout against the business rules, documentation and tests.',
   ],
   [Lightbulb, 'Plan a feature', 'Map requirements and impact', 'Plan a feature to '],
   [
@@ -143,6 +143,8 @@ function Preview({
   settings: () => void
 }) {
   const { plan, stage } = row
+  const prFailure = stage === 'review-error'
+  const retry = prFailure || stage === 'setup'
   const blocked = cards.find((c) => c.status === 'blocked')
   const status = blocked
     ? 'blocked'
@@ -157,8 +159,8 @@ function Preview({
     setBusy(true)
     action(async () => {
       try {
-        await api('tasks/' + row.id + (stage === 'setup' ? '/retry' : '/confirm'), {
-          ...(stage === 'setup' ? {} : { allow, push }),
+        await api('tasks/' + row.id + (retry ? '/retry' : '/confirm'), {
+          ...(retry ? {} : { allow, push }),
         })
         await client.invalidateQueries({ queryKey: ['thread'] })
       } finally {
@@ -171,7 +173,11 @@ function Preview({
     <div className="box preview">
       <div className="row">
         <h3>{pretty(plan.suggested)}</h3>
-        <Badge status={stage === 'confirm' ? 'confirmation required' : status} />
+        <Badge
+          status={
+            stage === 'confirm' ? 'confirmation required' : prFailure ? 'PR preparation failed' : status
+          }
+        />
       </div>
       <Stamp at={row.at} label="Requested" />
       <p className="mt-2 whitespace-pre-wrap break-words">{row.text}</p>
@@ -197,6 +203,15 @@ function Preview({
             ? 'Atlassian MCP · PR #' + plan.target.prId
             : plan.head.slice(0, 9)}
       </p>
+      {comparison?.verification === 'mcp-revisions' && (
+        <p>
+          Large PR · Revisions verified through Atlassian MCP · Git diff{' '}
+          {Math.ceil((comparison.bytes || 0) / 1048576)} MiB
+        </p>
+      )}
+      {stage === 'launching' && plan.target && (
+        <p>Verifying the PR revisions and preparing the Git comparison…</p>
+      )}
       {stage === 'confirm' && (
         <>
           <p className="warning mt-3">
@@ -233,9 +248,9 @@ function Preview({
         </div>
       )}
       {row.error && <p className="warning mt-2">{row.error}</p>}
-      {stage === 'setup' && (
+      {retry && (
         <div className="flex gap-2 mt-3">
-          <Button onClick={settings}>Open setup</Button>
+          {!prFailure && <Button onClick={settings}>Open setup</Button>}
           <Button variant="secondary" disabled={busy} onClick={() => submit(true)}>
             Retry
           </Button>
@@ -400,6 +415,13 @@ function App({ prefs }: { prefs: any }) {
     setChosen(id)
     go('changes')
   }
+  function openReview(id: string) {
+    if (conversation !== id) select(project, id)
+    else go('chat')
+    setFromStart(false)
+    for (const key of [['conversations'], ['thread', id], ['cards', project]])
+      void client.invalidateQueries({ queryKey: key })
+  }
   function choose(text: string) {
     setPr(null)
     setPrOpen(false)
@@ -534,6 +556,7 @@ function App({ prefs }: { prefs: any }) {
           task={key}
           detail={detail}
           select={inspect}
+          openReview={openReview}
           light={light}
           action={action}
           back={() => go('tasks')}
@@ -605,7 +628,7 @@ function App({ prefs }: { prefs: any }) {
                 ))}
               {detail?.review && (
                 <>
-                  <ReviewReport task={key} detail={detail} key={key} />
+                  <ReviewReport task={key} detail={detail} key={key} openReview={openReview} />
                   <Button variant="secondary" size="sm" onClick={() => inspect(key)}>
                     View assignment <ArrowRight />
                   </Button>

@@ -40,11 +40,15 @@ If the repository is inaccessible, use **Sign in to Atlassian** in the picker. S
 
 Alternatively, paste one full Bitbucket Cloud PR URL in your request. The same link works with `stackato task` and `stackato review-change`. Use a separate request for implementation.
 
-In a chat with one previously assigned PR, say “The PR is updated, please perform a code review again.” Check the PR number above the composer. Stackato loads the latest revision and verifies a new comparison. If several PRs were reviewed, name one explicitly (“Review PR #39”), select it in the picker or paste its link. Other conversations never supply a target. Ask for “Review local changes” to review the local checkout.
+In a chat with one previously assigned PR, a review request such as “Please review, the author fixed your observations” uses that PR. Check the PR number above the composer. Stackato loads the latest revision and verifies a new comparison. If several PRs were reviewed, name one explicitly (“Review PR #39”), select it in the picker or paste its link. Other conversations never supply a target. Ask for “Review local changes” to review the local checkout.
 
-Stackato checks the workspace and repository against Git origin. It uses the current Bitbucket SSH host for review reads without modifying the configured remote. Intake retrieves the open PR and diff through MCP, fetches both branches into a temporary Git repository and compares the merge-base diff byte for byte. The Reviewer receives the filtered snapshot, comparison metadata and untrusted PR description. The adapter supports adding individual comments after user confirmation. It cannot approve, reject, merge or run arbitrary MCP operations. It does not retrieve linked Jira issues. Include any additional acceptance criteria in the request.
+For a follow-up, Stackato checks the latest completed Reviewer evidence for the same conversation, repository and PR. The Reviewer receives the earlier findings, checks and limitations, a separate diff between the two filtered snapshots and the full current PR comparison. **Prior findings** shows each result as fixed, open or unverified with supporting evidence. Open or unverified results prevent approval. Only current findings are eligible for comment publication.
 
-Empty, mismatched, filtered, oversized or incomplete comparisons stop before assignment. Forks and differences in Git diff formatting may prevent verification. Check **Settings** and use **Retry** for a setup failure. For an older blocked review with no comparison, select **Load request for a fresh review**, check the draft and send it. The existing assignment retains its original evidence.
+Stackato checks the workspace and repository against Git origin. It uses the current Bitbucket SSH host for review reads without modifying the configured remote. Intake retrieves PR metadata through Atlassian MCP and fetches both branches into a temporary Git repository. The Reviewer receives a filtered snapshot, comparison metadata and an untrusted PR description. Include any additional acceptance criteria in the request. The adapter does not retrieve linked Jira issues.
+
+For comparisons up to 4 MiB, Stackato checks the Git merge-base diff against the MCP patch byte for byte. Larger comparisons use two MCP metadata reads to verify both repository names, branches and commit IDs against Git. Stackato hashes the full Git patch from disk with rename detection disabled and full blob IDs. This mode avoids requesting the oversized patch through MCP. Both modes check the exported list of changed paths. A missing revision in large-PR mode, a moved branch or a missing file stops scheduling.
+
+Empty, mismatched, filtered or incomplete comparisons stop before assignment. Forks and differences in Git diff formatting may prevent verification. Use **Retry** after a transient PR preparation failure. Only revisit **Settings** if the connection or model needs attention. For an older blocked review with no comparison, select **Load request for a fresh review**, check the draft and send it. The existing assignment retains its original evidence.
 
 ### Share individual findings
 
@@ -52,7 +56,11 @@ A completed review shows the verdict, numbered findings, locations and fixes in 
 
 Select **Preview comments** to see the exact Markdown and destination of each comment. Deselect any items to omit. Select **Post** to send the remaining comments to Bitbucket. Findings on changed lines appear inline. Other findings include a file reference in a general PR comment. Each comment is independent. Canceling before confirmation sends nothing.
 
-The server resolves the PR, authorizes the stored finding and checks the local fingerprint, remote branch tips and MCP diff before sending. A changed comparison requires a new review. A local receipt links to a confirmed comment. If posting loses its response, inspect the PR before taking further action. The app will not automatically retry an unconfirmed write.
+The preview checks the current Bitbucket revisions before enabling **Post**. If either branch moved, **Review latest revision** opens a read-only re-review in the original conversation. Repeated clicks reuse the replacement request. Confirm the updated comments after the new report is ready.
+
+The dialog shows progress while posting. If a batch stops, the error and the confirmed count stay visible. Check the remaining selections before retrying. Confirmed comments and comments awaiting a receipt are excluded from the next batch.
+
+The server resolves the PR, authorizes the stored finding and checks the local fingerprint and remote branch tips. It rechecks the MCP diff for small comparisons or the MCP repository identities and revisions for large comparisons before sending. A changed comparison requires a new review. A local receipt links to a confirmed comment. If posting loses its response, inspect the PR before taking further action. The app will not automatically retry an unconfirmed write.
 
 ## Follow progress
 

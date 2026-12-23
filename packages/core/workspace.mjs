@@ -1,5 +1,5 @@
 import { reportFor } from './reports.mjs'
-import { targetFor, requiresComparison } from '../../scripts/review.mjs'
+import { targetFor, requiresComparison, reviewUrl, ReviewError } from '../../scripts/review.mjs'
 import { history } from './telemetry.mjs'
 import { join, dirname } from 'node:path'
 import { homedir } from 'node:os'
@@ -80,7 +80,20 @@ export function plan(id, text) {
     roles: ['orchestrator', ...flows[routing.suggested], ...(routing.write ? ['reviewer'] : [])],
   }
 }
-export function launch({ id, text, request, preview }) {
+function priorReview(id, target, history) {
+  for (const entry of history) {
+    if (!entry.card.startsWith(id + '~')) throw new ReviewError('Review history project mismatch.')
+    const { info, group } = locate(entry.card)
+    if (info.uiRequest !== entry.id || info.write || info.comparison?.url !== reviewUrl(target))
+      throw new ReviewError('Review history does not match this request and pull request.')
+    const reviewer = group.find((c) => c.role === 'reviewer' && c.status === 'done')
+    if (!reviewer) continue
+    const report = reportFor(info, refresh(info, false), group, boardFile(id))
+    if (!report?.current) throw new ReviewError('The earlier review evidence could not be verified.')
+    return { info, report, card: reviewer.card }
+  }
+}
+export function launch({ id, text, request, preview, history = [] }) {
   const routing = plan(id, text)
   if (JSON.stringify(routing) !== JSON.stringify(preview))
     throw Error('The revision or permissions changed. Send a fresh request.')
@@ -94,6 +107,7 @@ export function launch({ id, text, request, preview }) {
     live: routing.write,
     options: { push: routing.push, nuget: true },
     uiRequest: request,
+    previous: routing.target ? priorReview(id, routing.target, history) : undefined,
   })
   try {
     dispatchBoard(id)
@@ -217,6 +231,7 @@ export function details(key) {
     mode: info.mode || 'snapshot',
     head: info.head,
     comparison: info.comparison,
+    previousReview: info.previousReview,
     needsComparison: !info.write && requiresComparison(info.request) && !info.comparison,
     write: info.write,
     push: !!info.push,

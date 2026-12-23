@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import sys
 from urllib.parse import urlsplit
 
@@ -12,6 +13,10 @@ PR = "getBitbucketRepoPullRequest"
 DIFF = PR + "Diff"
 COMMENT = "addBitbucketRepoPullRequestComment"
 PULL_REQUESTS = "listBitbucketRepoPullRequests"
+PR_FIELDS = ["id", "state", "title", "summary.raw", "links.html.href",
+             "source.branch.name", "destination.branch.name",
+             "source.commit.hash", "destination.commit.hash",
+             "source.repository.full_name", "destination.repository.full_name"]
 
 
 class Unavailable(Exception):
@@ -66,7 +71,7 @@ async def open_pull_requests(session, tools, query):
     raise Unavailable("Listing Bitbucket pull requests is unavailable. Paste a PR link in the request.")
 
 
-async def run(session, target, comment=None, listing=None, verify=None):
+async def run(session, target, comment=None, listing=None, verify=None, metadata_only=False):
     await session.initialize()
     tools = {tool.name for tool in (await session.list_tools()).tools}
     if listing is not None:
@@ -94,17 +99,39 @@ async def run(session, target, comment=None, listing=None, verify=None):
     async def read(op):
         if direct:
             return await call(session, op, target)
-        return await call(session, "executeRead", {"name": op, "inputs": target})
+        args = {"name": op, "inputs": target}
+        if op == PR:
+            args["responseFields"] = PR_FIELDS
+        return await call(session, "executeRead", args)
 
     pr = await read(PR)
     src, dst = pr["source"], pr["destination"]
-    diff = await read(DIFF)
-    if comment is not None:
+    metadata = {"title": pr.get("title", "")[:300], "description": (pr.get("summary") or {}).get("raw", "")[:6000],
+                "url": pr["links"]["html"]["href"].rstrip("/"), "id": pr["id"], "state": pr["state"],
+                "source": src["branch"]["name"], "destination": dst["branch"]["name"],
+                "sourceRepo": (src.get("repository") or {}).get("full_name"),
+                "destinationRepo": (dst.get("repository") or {}).get("full_name"),
+                "head": (src.get("commit") or {}).get("hash"), "base": (dst.get("commit") or {}).get("hash")}
+    if metadata_only:
+        return metadata
+    revisions = comment.get("revisions") if comment is not None else None
+    if revisions is None:
+        diff = await read(DIFF)
         patch = diff["diff"] if isinstance(diff, dict) else diff
+    if comment is not None:
         url = "https://bitbucket.org/{workspaceId}/{repoId}/pull-requests/{prId}".format(**target)
-        if (pr["state"] != "OPEN" or pr["links"]["html"]["href"].rstrip("/") != url
-                or hashlib.sha256(patch.encode()).hexdigest() != comment["sha256"]
-                or not await can_comment(session, tools)):
+        if metadata["state"] != "OPEN" or metadata["url"] != url or metadata["id"] != target["prId"]:
+            return {"rejected": True}
+        if revisions is not None:
+            repo = "{workspaceId}/{repoId}".format(**target)
+            if (metadata["sourceRepo"] != repo or metadata["destinationRepo"] != repo
+                    or any(metadata[k] != revisions[k] for k in ("source", "destination"))
+                    or any(not re.fullmatch(r"[0-9a-f]{12,40}", metadata[k] or "")
+                           or not revisions[k].startswith(metadata[k]) for k in ("head", "base"))):
+                return {"rejected": True}
+        elif hashlib.sha256(patch.encode()).hexdigest() != comment["sha256"]:
+            return {"rejected": True}
+        if not await can_comment(session, tools):
             return {"rejected": True}
         args = {**target, "content": comment["body"]}
         if comment.get("anchor"):
@@ -118,11 +145,7 @@ async def run(session, target, comment=None, listing=None, verify=None):
             # MCP explicitly rejected the call. A lost response is handled separately.
             return {"rejected": True}
         return {"commentId": posted["id"]}
-    return {"title": pr.get("title", "")[:300], "description": pr.get("summary", {}).get("raw", "")[:6000],
-            "url": pr["links"]["html"]["href"].rstrip("/"), "id": pr["id"], "state": pr["state"],
-            "source": src["branch"]["name"], "destination": dst["branch"]["name"],
-            "head": src.get("commit", {}).get("hash"), "base": dst.get("commit", {}).get("hash"),
-            "diff": diff["diff"] if isinstance(diff, dict) else diff}
+    return {**metadata, "diff": patch}
 
 
 async def authorize_in_tab(url):
@@ -159,7 +182,9 @@ async def main(action):
             if action == "comment":
                 data = json.load(sys.stdin)
                 return await run(session, data["target"], data)
-            return await run(session, json.loads(sys.argv[2]) if action == "review" else None)
+            if action in ("review", "metadata"):
+                return await run(session, json.loads(sys.argv[2]), metadata_only=action == "metadata")
+            return await run(session, None)
 
 
 def error(exc):

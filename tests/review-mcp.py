@@ -86,5 +86,28 @@ async def test():
     await run(session,target,{**comment,"anchor":None})
     assert session.writes[-1]=={**target,"content":"Example"}
 
+    class Large(Session):
+        async def call_tool(self, name, args):
+            if name == "executeRead":
+                assert args["name"] == adapter["PR"]
+                assert "source.commit.hash" in args["responseFields"]
+                assert "destination.repository.full_name" in args["responseFields"]
+                result = await super().call_tool(name, args)
+                for side, digit in (("source", "a"), ("destination", "b")):
+                    result.structured_content["data"][side].update(
+                        commit={"hash": digit*12}, repository={"full_name": "team/example"})
+                return result
+            return await super().call_tool(name, args)
+
+    large = Large()
+    metadata = await run(large, target, metadata_only=True)
+    assert "diff" not in metadata and metadata["head"] == "a"*12 and metadata["base"] == "b"*12
+    revisions = dict(head="a"*40, base="b"*40, source="feature", destination="main")
+    for mismatch in ({"head": "c"*40}, {"base": "d"*40}, {"source":"other"}):
+        assert (await run(large, target, {**comment, "revisions": {**revisions, **mismatch}}))["rejected"]
+    assert not large.writes
+    assert (await run(large, target, {**comment, "revisions": revisions}))["commentId"] == 44
+    assert len(large.writes) == 1
+
 
 asyncio.run(test())

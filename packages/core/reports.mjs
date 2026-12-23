@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
-import { existsSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync, unlinkSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { home, mkdir, save, readRegistry, git } from '../../scripts/core.mjs'
-import { targetFor, reviewRemote } from '../../scripts/review.mjs'
+import { targetFor, reviewRemote, ReviewError, matchesRevisions, fileDigest } from '../../scripts/review.mjs'
 import { readPullRequest, addComment } from '../hermes-client/atlassian.mjs'
 
 const digest = (text) => createHash('sha256').update(text).digest('hex')
@@ -130,6 +131,10 @@ export function buildReport(info, state, reviewer, report, dir = receipts) {
     at: reviewer.at,
     reported: report?.at,
     findings,
+    reassessment: info.previousReview?.titles.map((title, i) => {
+      const row = review.reassessment?.[i]
+      return { title, status: clean(row?.status) || 'unverified', evidence: clean(row?.evidence) }
+    }),
     current,
     checks: lines(source?.checks ?? review.checks),
     limits: lines(source?.unverified ?? review.limitations),
@@ -143,16 +148,93 @@ export function reviewHandoff(report) {
   if (!report?.current) return
   return {
     verdict: report.verdict,
-    findings: report.findings.map(({ severity, title, location, problem, fix }) => ({
+    findings: report.findings.map(({ severity, title, location, problem, fix, related }) => ({
       severity,
       title,
       location,
       problem,
       fix,
+      related,
     })),
     checks: report.checks,
+    reassessment: report.reassessment,
     unverified: report.limits,
   }
+}
+
+// Compare only the two filtered snapshots, including additions and deletions. The
+// temporary index is separate from both review indexes, even after a force push.
+export function attachPreviousReview(info, { info: old, report, card }) {
+  if (
+    !report?.current ||
+    old.id !== info.id ||
+    info.write ||
+    old.write ||
+    !info.comparison ||
+    old.comparison?.url !== info.comparison.url
+  )
+    throw new ReviewError('Cannot attach a review from a different or unverified comparison.')
+  const temp = mkdtempSync(join(tmpdir(), 'stackato-recheck-'))
+  try {
+    git(temp, 'init', '--quiet', '--bare', '--template=')
+    function tree(workspace) {
+      const run = (...args) => git(workspace, '--git-dir=' + temp, '--work-tree=' + workspace, ...args)
+      run('read-tree', '--empty')
+      run('-c', 'core.autocrlf=false', 'add', '-f', '--', '.')
+      return run('write-tree')
+    }
+    const before = tree(old.workspace)
+    const after = tree(info.workspace)
+    const args = ['diff', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color']
+    const files = git(temp, ...args, '--name-only', '-z', before, after)
+      .split('\0')
+      .filter(Boolean).length
+    const patch = '.git/stackato-since-review.patch'
+    const output = join(info.workspace, patch)
+    writeFileSync(output, '', { flag: 'wx', mode: 0o600 })
+    execFileSync('git', [...args, '--output=' + output, before, after], { cwd: temp, stdio: 'pipe' })
+    const previous = {
+      card,
+      revision: old.head,
+      comparison: old.comparison.sha256,
+      titles: report.findings.map((finding) => finding.title),
+      files,
+      sha256: fileDigest(output),
+      report: '.git/stackato-previous.json',
+      patch,
+    }
+    save(join(info.workspace, previous.report), {
+      card,
+      revision: old.head,
+      ...reviewHandoff(report),
+      evidence: report.evidence,
+    })
+    return previous
+  } catch {
+    throw new ReviewError(
+      'Could not prepare the previous findings and revision comparison. Retry the review.',
+    )
+  } finally {
+    rmSync(temp, { recursive: true, force: true })
+  }
+}
+
+export function validateReassessment(previous, evidence) {
+  if (!previous?.titles.length) return
+  const rows = evidence.reassessment
+  if (
+    !Array.isArray(rows) ||
+    rows.length !== previous.titles.length ||
+    previous.titles.some(
+      (_, i) =>
+        rows[i]?.index !== i + 1 ||
+        !['fixed', 'open', 'unverified'].includes(rows[i].status) ||
+        !clean(rows[i].evidence),
+    )
+  )
+    throw Error('Include one reassessment per prior finding in order, with index, status and evidence.')
+  if (evidence.verdict === 'approve' && rows.some((r) => r.status !== 'fixed'))
+    throw Error('Prior findings remain open or unverified. Request changes or block the review.')
 }
 
 export function reportFor(info, state, cards, boardFile) {
@@ -194,6 +276,52 @@ function refs(repo, comparison) {
   return names.map((name) => tips.get(name))
 }
 
+function checkRemote(detail, target, repo, read, tips, preview) {
+  const c = detail.comparison
+  const pinned = c.verification === 'mcp-revisions'
+  const pr = read(target, preview || pinned)
+  const blocked = (message, canRefresh = false) => ({ current: false, message, canRefresh })
+  if (pr.url !== c.url || pr.id !== c.prId || pr.state !== 'OPEN')
+    return blocked('The PR changed or closed. Check Bitbucket before posting.')
+  const [head, base] = tips(repo, c)
+  if (pr.source !== c.source || pr.destination !== c.destination || !head || !base)
+    return blocked('The PR branches changed or are unavailable. Check Bitbucket before posting.', true)
+  if (head !== detail.head || base !== c.destinationHead) {
+    const moved =
+      head !== detail.head
+        ? 'PR #' + c.prId + ' moved from ' + detail.head.slice(0, 8) + ' to ' + head.slice(0, 8)
+        : 'The destination moved from ' + c.destinationHead.slice(0, 8) + ' to ' + base.slice(0, 8)
+    return blocked(moved + '. Review the latest revision before posting.', true)
+  }
+  if (pinned || preview) {
+    if (!matchesRevisions(pr, target, head, base))
+      return blocked('Atlassian MCP and Git could not confirm the same PR revisions. Check again.')
+  } else if (digest(pr.diff) !== c.sha256) {
+    return blocked('The PR diff changed. Review the latest revision before posting.', true)
+  }
+  return { current: true, message: '', canRefresh: false }
+}
+
+export function commentStatus(
+  detail,
+  { repo = readRegistry()[detail.cards[0].project].repo, read = readPullRequest, tips = refs } = {},
+) {
+  const c = detail.comparison
+  if (
+    !c ||
+    detail.stale ||
+    detail.write ||
+    !detail.review?.current ||
+    !detail.cards.length ||
+    detail.cards.some((card) => card.status !== 'done')
+  )
+    throw Error('Only a completed review with matching evidence can post comments.')
+  const target = targetFor(repo, c.url)
+  if (!target || target.prId !== c.prId || target.workspaceId !== c.workspaceId || target.repoId !== c.repoId)
+    throw Error('The PR no longer matches this project.')
+  return checkRemote(detail, target, repo, read, tips, true)
+}
+
 export function postFinding(
   detail,
   id,
@@ -227,19 +355,8 @@ export function postFinding(
     throw Error('A post is in progress or unconfirmed. Check Bitbucket before retrying.')
   }
   if (existsSync(path)) return existing()
-  const pr = read(target)
-  const [head, base] = tips(repo, c)
-  if (
-    pr.url !== c.url ||
-    pr.id !== c.prId ||
-    pr.state !== 'OPEN' ||
-    pr.source !== c.source ||
-    pr.destination !== c.destination ||
-    head !== detail.head ||
-    base !== c.destinationHead ||
-    digest(pr.diff) !== c.sha256
-  )
-    throw Error('The PR changed or closed. Run a fresh review before posting.')
+  const status = checkRemote(detail, target, repo, read, tips, false)
+  if (!status.current) throw Error(status.message)
   // Reserve before sending. A lost write response must never cause an automatic duplicate.
   try {
     writeFileSync(path, JSON.stringify({ pending: true }), { mode: 0o600, flag: 'wx' })
@@ -248,7 +365,11 @@ export function postFinding(
     throw e
   }
   try {
-    const receipt = send(target, finding.body, finding.anchor, c.sha256)
+    const revisions =
+      c.verification === 'mcp-revisions'
+        ? { head: detail.head, base: c.destinationHead, source: c.source, destination: c.destination }
+        : undefined
+    const receipt = send(target, finding.body, finding.anchor, c.sha256, revisions)
     if (receipt?.rejected) {
       unlinkSync(path)
       throw Error('Bitbucket rejected the comment. Verify write access and the selected line.')

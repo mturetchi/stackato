@@ -1,5 +1,5 @@
 import { openPullRequests } from '../../scripts/review.mjs'
-import { postFinding } from './reports.mjs'
+import { postFinding, commentStatus } from './reports.mjs'
 import { agents, project, launch, resumeCard, details, diff } from './workspace.mjs'
 import { memory, onboard } from '../../scripts/memory.mjs'
 import { git, readRegistry } from '../../scripts/core.mjs'
@@ -13,6 +13,7 @@ process.once('message', ({ job, data }) => {
       resume: () => resumeCard(data),
       details: () => details(data.key),
       comment: () => postFinding(details(data.key), data.finding),
+      commentStatus: () => commentStatus(details(data.key)),
       diff: () => diff(data.key, data.file),
       memory: () => memory(data.action, data.id, data.entry),
       onboard: () => onboard(data.id, git(readRegistry()[data.id].repo, 'rev-parse', 'HEAD')),
