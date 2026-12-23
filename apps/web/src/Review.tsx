@@ -34,7 +34,7 @@ export function ReviewReport({
   const complete = detail.cards.every((c) => c.status === 'done')
   const findings = review.findings
   const posted = findings.filter((f) => f.posted).length
-  const pending = findings.filter((f) => f.eligible && !f.posted && !f.pending)
+  const pending = findings.filter((f) => f.eligible && f.anchor && !f.posted && !f.pending)
   const chosen = pending.filter((f) => selection?.includes(f.id))
   const canPost = !!pr && review.current && !detail.stale && complete && !detail.write
   const approved = review.verdict === 'approve' && !!detail.approval && !detail.stale
@@ -77,6 +77,10 @@ export function ReviewReport({
         if (!receipt?.commentId) throw Error('Bitbucket did not confirm the comment.')
         sent++
         select((ids) => ids?.filter((id) => id !== f.id) ?? null)
+        if (receipt.locationUnverified)
+          throw Error(
+            'Bitbucket created the comment but did not confirm its location. Posting paused. Check the linked comment.',
+          )
       }
       select(null)
     } catch (e: any) {
@@ -222,7 +226,7 @@ export function ReviewReport({
             {f.posted && pr && (
               <div className="mt-2">
                 <a href={pr.url + '#comment-' + f.posted} target="_blank" rel="noreferrer">
-                  Posted to Bitbucket <ArrowUpRight size={12} />
+                  {f.overview ? 'Posted in Overview' : 'Posted to Bitbucket'} <ArrowUpRight size={12} />
                 </a>{' '}
                 <Stamp at={f.postedAt} />
               </div>
@@ -230,8 +234,15 @@ export function ReviewReport({
             {f.pending && (
               <p className="warning">Post awaiting confirmation. Check Bitbucket before retrying.</p>
             )}
-            {pr && review.current && !f.eligible && (
-              <p className="warning">Check the location and text before sharing this finding manually.</p>
+            {f.locationUnverified && (
+              <p className="warning">Bitbucket did not confirm the requested file location.</p>
+            )}
+            {pr && review.current && !f.eligible && !f.posted && !f.pending && (
+              <p className="warning">
+                {f.anchor
+                  ? 'Check the text before sharing this finding manually.'
+                  : 'No verified location in the PR. This finding will stay local.'}
+              </p>
             )}
           </div>
         </article>
@@ -295,7 +306,11 @@ export function ReviewReport({
                   }
                 />
                 <span>
-                  <b>{f.anchor ? 'Inline · ' + f.anchor.path + ':' + f.anchor.line : 'General PR comment'}</b>
+                  <b>
+                    {f.anchor?.line
+                      ? 'Inline · ' + f.anchor.path + ':' + f.anchor.line
+                      : 'File · ' + f.anchor?.path}
+                  </b>
                   <span className="block whitespace-pre-wrap mt-2">{f.body}</span>
                 </span>
               </label>

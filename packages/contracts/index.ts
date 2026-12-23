@@ -175,7 +175,9 @@ export type Finding = {
   problem: string
   fix: string
   related: string[]
-  anchor?: { path: string; line: number }
+  anchor?: { path: string; line?: number }
+  overview?: boolean
+  locationUnverified?: boolean
   body: string
   eligible: boolean
   posted?: number

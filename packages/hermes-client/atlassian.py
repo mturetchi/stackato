@@ -119,6 +119,11 @@ async def run(session, target, comment=None, listing=None, verify=None, metadata
         diff = await read(DIFF)
         patch = diff["diff"] if isinstance(diff, dict) else diff
     if comment is not None:
+        anchor = comment.get("anchor") or {}
+        path, line = anchor.get("path"), anchor.get("line")
+        if (not isinstance(path, str) or not path.strip() or any(p in ("", ".", "..") for p in path.split("/"))
+                or ("line" in anchor and (type(line) is not int or line < 1))):
+            return {"rejected": True}
         url = "https://bitbucket.org/{workspaceId}/{repoId}/pull-requests/{prId}".format(**target)
         if metadata["state"] != "OPEN" or metadata["url"] != url or metadata["id"] != target["prId"]:
             return {"rejected": True}
@@ -133,18 +138,21 @@ async def run(session, target, comment=None, listing=None, verify=None, metadata
             return {"rejected": True}
         if not await can_comment(session, tools):
             return {"rejected": True}
-        args = {**target, "content": comment["body"]}
-        if comment.get("anchor"):
-            args.update(inlinePath=comment["anchor"]["path"], inlineToLine=comment["anchor"]["line"])
+        args = {**target, "content": comment["body"], "inlinePath": path}
+        if line is not None:
+            args["inlineToLine"] = line
         try:
             if COMMENT in tools:
                 posted = await call(session, COMMENT, args)
             else:
-                posted = await call(session, "executeWrite", {"name": COMMENT, "inputs": args})
+                posted = await call(session, "executeWrite", {"name": COMMENT, "inputs": args,
+                                    "responseFields": ["id", "inline.path", "inline.to"]})
         except Unavailable:
             # MCP explicitly rejected the call. A lost response is handled separately.
             return {"rejected": True}
-        return {"commentId": posted["id"]}
+        inline = posted.get("inline") or {}
+        return {"commentId": posted["id"], "locationUnverified":
+                inline.get("path") != path or inline.get("to") != line}
     return {**metadata, "diff": patch}
 
 

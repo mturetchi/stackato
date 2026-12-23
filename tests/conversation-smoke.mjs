@@ -384,6 +384,7 @@ try {
             findings: ['a', 'b'].map((k, i) => ({
               id: k.repeat(64),
               location: 'path.md:10',
+              anchor: i ? { path: 'path.md' } : { path: 'path.md', line: 10 },
               severity: 'medium',
               related: [],
               problem: 'Example problem',
@@ -428,6 +429,9 @@ try {
   const preview = review.getByRole('button', { name: 'Preview comments' })
   await preview.click()
   const dialog = page.getByRole('dialog')
+  await dialog.getByText('Inline · path.md:10').waitFor()
+  await dialog.getByText('File · path.md').waitFor()
+  assert.equal(await dialog.getByText('General PR comment').count(), 0)
   await dialog.getByText(/PR #1 moved from/).waitFor()
   await dialog.getByRole('button', { name: 'Review latest revision' }).waitFor()
   assert.equal(await dialog.getByRole('button', { name: /^Post/ }).count(), 0)
