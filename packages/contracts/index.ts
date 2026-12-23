@@ -277,6 +277,7 @@ export type RequestRow = {
 }
 export type Conversation = {
   id: string
+  inProgress: boolean
   project: string
   title: string
   updated: number

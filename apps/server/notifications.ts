@@ -128,6 +128,8 @@ function workflow(project: string, cards: Card[], now: number, pr?: number): Sta
 
 export class NotificationCenter {
   ws: Workspace
+  // Reuse the background board scan even when desktop alerts are disabled.
+  workingChats = new Set<string>()
   private previous = new Map<string, Map<string, State>>()
   deliver = desktop
   desktopError = false
@@ -214,6 +216,8 @@ export class NotificationCenter {
     const unavailable: string[] = []
     const states = new Map<string, State>()
     const prs = new Map<string, number>()
+    const owners = new Map<string, string>()
+    const working = new Set<string>()
     const rows = this.ws.all(`SELECT r.id,r.stage,r.active,r.error,r.card,r.conversation,c.project,
       substr(r.text,1,140) AS subject,coalesce(json_extract(plan,'$.target.prId'),
       json_extract(plan,'$.fix.target.prId')) AS pr, d.id AS removed
@@ -221,6 +225,7 @@ export class NotificationCenter {
       LEFT JOIN removed_conversations d ON d.id=c.id ORDER BY r.rowid`)
     for (const r of rows) {
       if (r.card && r.pr) prs.set(r.card, r.pr)
+      if (r.card && r.stage === 'assigned') owners.set(r.card, r.conversation)
       const confirm = r.stage === 'confirm' && !r.active
       const error = r.error || ['failed', 'review-error', 'setup'].includes(r.stage)
       if (r.removed) continue
@@ -262,7 +267,11 @@ export class NotificationCenter {
         const tasks = new Map<string, State>()
         for (const group of groups.values()) {
           const root = group[0].id
-          tasks.set(root, workflow(id, group, now, prs.get(id + '~' + root)))
+          const key = id + '~' + root
+          tasks.set(root, workflow(id, group, now, prs.get(key)))
+          const owner = owners.get(key)
+          if (owner && group.some((c) => ['running', 'ready', 'review'].includes(c.status)))
+            working.add(owner)
         }
         this.record('board:' + id, tasks)
       } catch {
@@ -270,6 +279,7 @@ export class NotificationCenter {
       }
     }
     this.unavailable = unavailable
+    this.workingChats = working
   }
   watch() {
     const check = () => {

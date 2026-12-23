@@ -75,13 +75,18 @@ export class Workspace {
   conversations(removed = false) {
     return this.all(
       `SELECT c.id,c.title,c.project,c.updated,d.removed_at AS removedAt,
+      EXISTS(SELECT 1 FROM requests WHERE conversation=c.id
+        AND (active=1 OR stage IN ('ready','launching'))) AS busy,
       (SELECT count(*) FROM requests WHERE conversation=c.id) AS requestCount,
       (SELECT json_extract(plan,'$.target.prId') FROM requests WHERE conversation=c.id AND json_extract(plan,'$.target.prId') IS NOT NULL ORDER BY at DESC,rowid DESC LIMIT 1) AS prId,
       (SELECT substr(text,1,200) FROM requests WHERE conversation=c.id ORDER BY at DESC,rowid DESC LIMIT 1) AS preview
       FROM conversations c LEFT JOIN removed_conversations d ON c.id=d.id
       WHERE (d.id IS NOT NULL)=? ORDER BY d.removed_at DESC,c.updated DESC,c.rowid DESC`,
       Number(removed),
-    )
+    ).map(({ busy, ...row }) => ({
+      ...row,
+      inProgress: !!busy || this.notifications.workingChats.has(row.id),
+    }))
   }
   conversation(id: string, includeRemoved = false) {
     const c = this.one(

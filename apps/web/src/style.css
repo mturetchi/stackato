@@ -1600,6 +1600,15 @@ summary {
   align-self: flex-start;
   margin-top: 2px;
 }
+.conversation-link > .chat-spinner {
+  color: var(--accent);
+  animation: spin 1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .conversation-link > .chat-spinner {
+    animation: none;
+  }
+}
 .conversation-row.selected .conversation-link > svg,
 .conversation-row.selected .conversation-label > span {
   color: var(--accent);
