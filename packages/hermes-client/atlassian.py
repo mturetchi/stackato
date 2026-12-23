@@ -165,6 +165,12 @@ async def authorize_in_tab(url):
     print(json.dumps({"authorize": url}), flush=True)
 
 
+def transport_options(action):
+    # A 4 MiB patch can appear as both text and structured content, with JSON
+    # escaping. Keep a finite transport cap on both review and pre-post reads.
+    return {"max_sse_event_size": 16 * 1024 * 1024} if action in ("review", "comment") else {}
+
+
 async def main(action):
     import httpx2
     from mcp import ClientSession
@@ -181,7 +187,7 @@ async def main(action):
         if login:
             auth.context.redirect_handler = authorize_in_tab
         async with httpx2.AsyncClient(auth=auth, timeout=350 if login else 25) as client, \
-                streamable_http_client(ENDPOINT, http_client=client) as streams, \
+                streamable_http_client(ENDPOINT, http_client=client, **transport_options(action)) as streams, \
                 ClientSession(*streams[:2]) as session:
             if action == "list":
                 return await run(session, None, listing=json.loads(sys.argv[2]))
@@ -200,6 +206,8 @@ def error(exc):
         return error(exc.exceptions[0])
     if isinstance(exc, Unavailable):
         return str(exc)
+    if re.search(r"Server-sent event exceeded the \d+ byte limit", str(exc)):
+        return "Atlassian MCP response exceeded the event size limit."
     if str(exc).startswith("OAuth callback timed out"):
         return "Sign-in expired before Atlassian returned to Stackato. Start sign-in again and complete consent within five minutes."
     if str(exc).startswith("OAuth authorization failed:"):
