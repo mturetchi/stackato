@@ -115,7 +115,7 @@ def ui_scope(session_id, turn, operation):
             if turn["platform"] == "desktop":
                 raise ValueError("Unregistered desktop session.")
             return None
-        row = db.execute("SELECT id,mode,stage FROM requests WHERE conversation="
+        row = db.execute("SELECT id,mode,stage,plan FROM requests WHERE conversation="
                          "(SELECT id FROM conversations WHERE session=?) AND wire=? AND active=1",
                          (session_id, turn["message"])).fetchone()
         if not row:
@@ -131,6 +131,18 @@ def ui_scope(session_id, turn, operation):
             return {"count": 1, "projects": [project[0]]}
         if not turn["message"].startswith(project[0]+": "):
             raise ValueError("Project binding mismatch.")
+        if operation == "preview":
+            # The authenticated turn includes untrusted review evidence. Only
+            # the server's plan was classified from the original instruction.
+            plan = json.loads(row[3])
+            if plan.get("fix"):
+                fix = plan["fix"]
+                return {"project": project[0], "request": row[0], "status": row[2],
+                        "suggested": plan["suggested"], "allowed": plan["allowed"],
+                        "write": plan["write"], "push": plan["push"],
+                        "pr": fix["target"]["prId"], "head": fix["head"], "findings": fix["count"],
+                        "notice": "The implementation request is already registered. The user must click "
+                                  "Confirm implementation in Stackato. No resubmission or settings change is needed."}
         return None
 
 

@@ -22,6 +22,8 @@ Each assignment appears with the message that requested it. A review started fro
 
 Use the trash icon beside a chat and confirm **Remove conversation** to remove it from the active list. To undo this, choose **All conversations → Removed → Restore**. Removal keeps the Hermes session, request records, tasks and review evidence. Work already running continues. Kanban assignments remain accessible under **Tasks**.
 
+After a completed PR review, choose **Fix findings** to fill the composer or write “Now please fix these observations” in the same conversation. Send the request in **Auto route** or **Create task**. Stackato attaches the verified findings and shows the PR, source revision and finding count before requesting confirmation. Only the latest assignment in that conversation can supply the review. After confirmation Stackato checks both branch tips again and starts a separate worktree at the reviewed commit. If the PR has moved, review its latest revision first. The original PR branch stays unchanged. An explicitly requested and independently approved push targets the new branch.
+
 - **Auto route** lets the Orchestrator coordinate requests. Direct investigation requests start read-only work automatically.
 - **Chat only** prevents a new assignment for the current message.
 - **Create task** requests an assignment even when phrased as a question. It still requires the same permission checks.

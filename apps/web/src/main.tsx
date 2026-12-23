@@ -208,8 +208,11 @@ function Preview({
             ' files'
           : plan.target
             ? 'Atlassian MCP · PR #' + plan.target.prId
-            : plan.head.slice(0, 9)}
+            : plan.fix
+              ? 'PR #' + plan.fix.target.prId + ' · ' + plan.fix.source + ' at ' + plan.fix.head.slice(0, 9)
+              : plan.head.slice(0, 9)}
       </p>
+      {plan.fix && <p>{plan.fix.count} review findings attached. The original PR branch stays unchanged.</p>}
       {comparison?.verification === 'mcp-revisions' && (
         <p>
           Large PR · Revisions verified through Atlassian MCP · Git diff{' '}
@@ -221,6 +224,9 @@ function Preview({
       )}
       {stage === 'confirm' && (
         <>
+          {plan.fix && (
+            <p className="mt-2">Ready for confirmation. No need to change settings or resend your request.</p>
+          )}
           <p className="warning mt-3">
             Developer will have full host access, including files outside the repository, the network and Git
             credentials.
@@ -645,6 +651,26 @@ function App({ prefs }: { prefs: any }) {
                         <Button variant="secondary" size="sm" onClick={() => inspect(key)}>
                           View assignment <ArrowRight />
                         </Button>
+                        {result.comparison &&
+                          result.review.current &&
+                          !result.stale &&
+                          !result.write &&
+                          result.cards.every((card) => card.status === 'done') &&
+                          result.review.findings.length > 0 && (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              className="ml-2"
+                              disabled={!!active || sending || !!draft}
+                              onClick={() => {
+                                setMode('auto')
+                                setFromStart(false)
+                                choose('Please fix these review findings.')
+                              }}
+                            >
+                              Fix findings
+                            </Button>
+                          )}
                       </>
                     )}
                     {!result?.review && result?.cards.at(-1)?.result && (
