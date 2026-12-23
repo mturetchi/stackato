@@ -9,6 +9,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 adapter = runpy.run_path(str(Path(__file__).resolve().parents[1]/'packages/hermes-client/atlassian.py'))
+for operation in ("review", "comment"):
+    assert adapter["transport_options"](operation) == {"max_sse_event_size": 16 * 1024 * 1024}
+for operation in ("metadata", "login", "list", "check"):
+    assert adapter["transport_options"](operation) == {}
+overflow = Exception("SSE stream failed: Server-sent event exceeded the 1048576 byte limit.")
+assert "event size limit" in adapter["error"](ExceptionGroup("MCP", [overflow]))
 assert "Reconnect" not in adapter["error"](Exception("unknown"))
 assert "timed out" in adapter["error"](TimeoutError())
 for status, expected in [(401, "Reconnect"), (403, "denied"), (429, "rate limit"), (503, "unavailable")]:
