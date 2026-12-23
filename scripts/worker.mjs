@@ -1,5 +1,5 @@
 import {modelFor,pinModel} from './models.mjs'
-import {reportFor,reviewHandoff} from '../packages/core/reports.mjs'
+import {reportFor,reviewHandoff,validateReassessment} from '../packages/core/reports.mjs'
 import {homedir} from 'node:os'
 // Invoked only by the profile plugin with a verified live actor, never by the model.
 import {readFileSync,realpathSync,lstatSync} from 'node:fs'
@@ -54,6 +54,8 @@ function transition(info,state,actor,name,args){
       throw Error('Use context revision, baseline, comparison.sha256 and fingerprint as revision, base, comparison_sha256 and fingerprint.')
     if(!Array.isArray(evidence.findings)||(evidence.verdict==='changes-required'&&!evidence.findings.length))
       throw Error('Include a findings array. Changes required needs at least one finding.')
+    validateReassessment(info.previousReview,evidence)
+    if(info.previousReview?.titles.length) for(const item of evidence.reassessment) safeText(item.evidence)
     for(const item of evidence.findings){
       if(!/^.+:[1-9]\d*(?:[-–]\d+)?$/.test(item?.location)||!['critical','high','medium','low','info'].includes(item?.severity))throw Error('Use path:line and critical, high, medium, low or info severity for each finding.')
       for(const field of ['title','location','finding','suggestion'])safeText(item[field])
@@ -100,7 +102,7 @@ function perform({id,root,actor,kind,name,args,rg}){
   else if(kind==='after') landed(info,state,actor,name)
   else if(name==='context'){
     result={...context({...info,workspace:checkout(info)}),project:id,revision:info.head,action:info.workflow||info.action,
-      comparison:info.comparison,untrustedPR:info.reviewContext,baseline:info.baseline,
+      comparison:info.comparison,previousReview:info.previousReview,untrustedPR:info.reviewContext,baseline:info.baseline,
       stage:role==='orchestrator'?(info.report===card?'report':'intake'):'specialist',
       routing:role==='orchestrator'?info.intent:undefined,skills:selectSkills(info,role),
       mode:info.mode||'snapshot',branch:info.branch,autoPush:!!info.push,

@@ -7,7 +7,7 @@ import { configure, codex, selectModel } from '../../scripts/models.mjs'
 import { EventEmitter } from 'node:events'
 import { home, mkdir, roles, source } from '../../scripts/core.mjs'
 import { plan, project } from '../../packages/core/workspace.mjs'
-import { resolveReview } from '../../scripts/review.mjs'
+import { followsFindings, resolveReview, reviewUrl } from '../../scripts/review.mjs'
 import { bridge } from '../../packages/hermes-client/index.ts'
 import type { Agent, Line, Login, Provider } from '../../packages/contracts/index.ts'
 
@@ -307,7 +307,7 @@ export class Workspace {
       (mode === 'auto' && discussion(text)) ||
       preview.target ||
       preview.write ||
-      preview.suggested !== 'review-change'
+      (preview.suggested !== 'review-change' && !followsFindings(text))
     )
       return { text, preview }
     const previous = conversation
@@ -439,8 +439,83 @@ export class Workspace {
     if (allow) await this.schedule(key)
     return { ok: true }
   }
+  async reviewAgain(key: string) {
+    const detail = await this.run('details', { key })
+    const pr = detail.comparison
+    if (
+      !pr ||
+      detail.write ||
+      !detail.review ||
+      !detail.cards.length ||
+      !detail.cards.every((card: Row) => card.status === 'done')
+    )
+      throw Error('Choose a completed read-only PR review.')
+    const root = detail.cards[0].root
+    const prior = this.one("SELECT rowid,* FROM requests WHERE card=? AND stage='assigned'", root)
+    if (!prior) throw Error('Open the original project conversation to request a review.')
+    const c = this.conversation(prior.conversation)
+    const original = JSON.parse(prior.plan)
+    if (
+      !original.target ||
+      original.write ||
+      original.push ||
+      reviewUrl(original.target) !== pr.url ||
+      !root.startsWith(c.project + '~')
+    )
+      throw Error('Review project mismatch.')
+    const text =
+      'Review the latest revision and recheck each previous finding against the business rules, documentation and tests.\n' +
+      pr.url
+    const preview = plan(c.project, text)
+    if (preview.write || preview.push || !preview.target || preview.suggested !== 'review-change')
+      throw Error('Only a read-only PR review can start here.')
+    // A second click, another tab or a lost response must reuse the replacement.
+    const id = crypto.randomUUID()
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const newer = this.one(
+        `SELECT id FROM requests WHERE conversation=? AND rowid>? AND mode!='chat'
+          AND stage NOT IN ('failed','declined','chat') AND json_extract(plan,'$.target.prId')=?
+          AND json_extract(plan,'$.target.workspaceId')=? AND json_extract(plan,'$.target.repoId')=?
+          ORDER BY rowid DESC LIMIT 1`,
+        c.id,
+        prior.rowid,
+        pr.prId,
+        pr.workspaceId,
+        pr.repoId,
+      )
+      if (newer) {
+        this.db.exec('COMMIT')
+        return { conversation: c.id, request: newer.id }
+      }
+      if (this.one('SELECT id FROM requests WHERE conversation=? AND active=1', c.id))
+        throw Error('Wait for the current reply.')
+      const at = Date.now()
+      this.sql(
+        "INSERT INTO requests VALUES(?,?,?,?,?,?,?,'ready',1,0,NULL,NULL)",
+        id,
+        c.id,
+        text,
+        c.project + ': ' + text,
+        'task',
+        at,
+        JSON.stringify(preview),
+      )
+      this.sql('UPDATE conversations SET updated=? WHERE id=?', at, c.id)
+      this.db.exec('COMMIT')
+    } catch (e) {
+      this.db.exec('ROLLBACK')
+      throw e
+    }
+    this.notify(c.id)
+    await this.schedule(id)
+    return { conversation: c.id, request: id }
+  }
   async schedule(key: string) {
-    const r = this.one("SELECT * FROM requests WHERE id=? AND stage IN ('ready','setup') AND active=0", key)
+    const r = this.one(
+      "SELECT * FROM requests WHERE id=? AND stage IN ('ready','setup','review-error') AND active=0",
+      key,
+    )
     if (!r) return
     const c = this.conversation(r.conversation, true)
     const { chatModel: _, ...preview } = JSON.parse(r.plan)
@@ -457,7 +532,7 @@ export class Workspace {
     }
     if (missing.length) {
       this.sql(
-        "UPDATE requests SET stage='setup',error=? WHERE id=? AND stage IN ('ready','setup')",
+        "UPDATE requests SET stage='setup',error=? WHERE id=? AND stage IN ('ready','setup','review-error')",
         (staff.some((a) => a.status === 'rate-limited')
           ? 'Quota exhausted. Refresh access after reset, then retry. '
           : 'Check access in Settings, then retry. ') + missing.join(', '),
@@ -468,7 +543,7 @@ export class Workspace {
     }
     if (
       !this.sql(
-        "UPDATE requests SET stage='launching',error=NULL WHERE id=? AND stage IN ('ready','setup')",
+        "UPDATE requests SET stage='launching',error=NULL WHERE id=? AND stage IN ('ready','setup','review-error')",
         key,
       ).changes
     )
@@ -478,11 +553,33 @@ export class Workspace {
       // Use the same pinned target the Orchestrator saw, even after a restart or setup retry.
       const prefix = c.project + ': '
       if (!r.wire.startsWith(prefix)) throw Error('Request project mismatch.')
+      const target = preview.target
+      if (
+        !target &&
+        !preview.write &&
+        preview.suggested === 'review-change' &&
+        this.prepare(c.project, r.text, c.id, 'task').preview.target
+      )
+        throw Error('This review has no PR attached. Send it again to load the current comparison.')
+      const history = target
+        ? this.all(
+            `SELECT id,card FROM requests WHERE conversation=? AND rowid < (SELECT rowid FROM requests WHERE id=?)
+           AND stage='assigned' AND card IS NOT NULL AND mode!='chat'
+           AND json_extract(plan,'$.target.workspaceId')=? AND json_extract(plan,'$.target.repoId')=?
+           AND json_extract(plan,'$.target.prId')=? ORDER BY rowid DESC`,
+            c.id,
+            key,
+            target.workspaceId,
+            target.repoId,
+            target.prId,
+          )
+        : []
       const out = await this.run('launch', {
         id: c.project,
         text: r.wire.slice(prefix.length),
         request: key,
         preview,
+        history,
       })
       this.sql(
         "UPDATE requests SET stage='assigned',card=?,error=? WHERE id=?",
@@ -493,7 +590,7 @@ export class Workspace {
     } catch (e: any) {
       this.sql(
         'UPDATE requests SET stage=?,error=? WHERE id=?',
-        e.review ? 'setup' : 'failed',
+        e.review ? 'review-error' : 'failed',
         e.message,
         key,
       )

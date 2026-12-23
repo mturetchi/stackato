@@ -188,11 +188,13 @@ export type Review = {
   verdict: string
   current: boolean
   findings: Finding[]
+  reassessment?: { title: string; status: string; evidence: string }[]
   checks: string[]
   limits: string[]
   evidence: { key: string; text: string }[]
 }
 export type Detail = {
+  previousReview?: { revision: string; titles: string[]; files: number }
   review?: Review
   comparison?: {
     prId: number
@@ -200,6 +202,8 @@ export type Detail = {
     source: string
     destination: string
     destinationHead: string
+    verification?: 'mcp-revisions' | 'mcp-diff'
+    bytes?: number
     sha256: string
     files: number
   }

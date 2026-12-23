@@ -1256,6 +1256,27 @@ summary {
 .review-evidence li {
   margin: 6px 0;
 }
+.modal:has(.comment-list) {
+  width: min(660px, 94vw);
+  max-height: 86dvh;
+  display: flex;
+  flex-direction: column;
+}
+.comment-list {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 10px;
+  margin-top: 10px;
+}
+.comment-actions {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.comment-actions p {
+  margin-bottom: 12px;
+}
 .comment-preview {
   display: flex;
   align-items: flex-start;

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { git } from '../scripts/core.mjs'
@@ -105,7 +105,13 @@ test('Reject ambiguous, cross-project, missing, stale, closed and unsafe compari
   }
 })
 
-import { buildReport, postFinding } from '../packages/core/reports.mjs'
+import {
+  attachPreviousReview,
+  validateReassessment,
+  buildReport,
+  commentStatus,
+  postFinding,
+} from '../packages/core/reports.mjs'
 import { createHash } from 'node:crypto'
 
 function complete(t) {
@@ -197,6 +203,32 @@ test('A selected finding posts once with a durable receipt, including after reop
   assert.equal(sent.length, 1)
   assert.deepEqual(sent[0][2], f.anchor)
   assert.equal(sent[0][1], f.body)
+})
+test('Comment preview reports moved PR revisions without posting or reserving any finding', (t) => {
+  const { load, deps, sent } = complete(t)
+  const d = load()
+  const read = (target, metadataOnly) => {
+    assert.equal(metadataOnly, true)
+    return {
+      ...deps.read(target),
+      sourceRepo: 'team/project',
+      destinationRepo: 'team/project',
+      head: d.head.slice(0, 12),
+      base: d.comparison.destinationHead.slice(0, 12),
+    }
+  }
+  assert.equal(commentStatus(d, { ...deps, read }).current, true)
+  const stale = commentStatus(d, {
+    ...deps,
+    read,
+    tips: () => ['44e683df'.repeat(5), d.comparison.destinationHead],
+  })
+  assert.equal(stale.current, false)
+  assert.equal(stale.canRefresh, true)
+  assert.ok(stale.message.includes(d.head.slice(0, 8)))
+  assert.ok(stale.message.includes('44e683df'))
+  assert.equal(sent.length, 0)
+  assert.equal(existsSync(deps.dir), false)
 })
 test('No comment on stale evidence, stale refs, mismatched PR, incomplete run or unknown outcome', (t) => {
   const { load, deps, sent, reviewer } = complete(t)
@@ -292,8 +324,150 @@ test('Bitbucket eight-character blob IDs still require byte-for-byte diff verifi
 })
 
 test('A blocked PR follow-up cannot resume the local checkout as a verified comparison', () => {
+  assert.equal(requiresComparison('please review, the user fixed your observations'), true)
   assert.equal(requiresComparison(undefined), false)
   assert.equal(requiresComparison(null), false)
   const request = 'the PR is updated, please perform a code review again'
   assert.throws(() => resume({ request, write: false }, { status: 'blocked' }), /no verified PR diff/)
+})
+
+test('Re-review carries verified findings and a separate filtered delta without changing either PR index', (t) => {
+  const { snapshot } = fixture(t)
+  const old = snapshot(),
+    next = snapshot()
+  const { load } = complete(t)
+  const report = load().review
+  const source = { info: old, report, card: 't_previous' }
+  assert.throws(() => attachPreviousReview({ ...next, id: 'other' }, source), ReviewError)
+  assert.throws(() => attachPreviousReview({ ...next, comparison: { url: 'other' } }, source), ReviewError)
+  assert.throws(
+    () => attachPreviousReview(next, { ...source, report: { ...report, current: false } }),
+    ReviewError,
+  )
+  writeFileSync(join(next.workspace, 'file'), 'corrected\n')
+  rmSync(join(next.workspace, 'new'))
+  writeFileSync(join(next.workspace, 'extra'), 'test\n')
+  const diff = git(next.workspace, 'diff')
+  const result = attachPreviousReview(next, source)
+  assert.equal(result.files, 3)
+  assert.equal(result.titles.length, 2)
+  const artifact = JSON.parse(readFileSync(join(next.workspace, result.report), 'utf8'))
+  assert.equal(artifact.findings[0].problem, report.findings[0].problem)
+  assert.equal(artifact.findings[0].body, undefined)
+  assert.deepEqual(artifact.checks, report.checks)
+  const patch = readFileSync(join(next.workspace, result.patch), 'utf8')
+  assert.match(patch, /\+corrected/)
+  assert.match(patch, /-new/)
+  assert.match(patch, /\+test/)
+  assert.doesNotMatch(patch, /\.git\//)
+  assert.equal(git(next.workspace, 'diff'), diff)
+  assert.equal(git(old.workspace, 'show', ':file'), 'old')
+  const fixed = { index: 1, status: 'fixed', evidence: 'file:1' }
+  const approve = { verdict: 'approve' }
+  for (const rows of [
+    undefined,
+    [fixed],
+    [fixed, fixed],
+    [fixed, { ...fixed, index: 2, status: 'open' }],
+    [fixed, { ...fixed, index: 2, status: 'unverified' }],
+  ]) {
+    assert.throws(() => validateReassessment(result, { ...approve, reassessment: rows }))
+  }
+  validateReassessment(result, { ...approve, reassessment: [fixed, { ...fixed, index: 2 }] })
+  validateReassessment(result, {
+    verdict: 'changes-required',
+    reassessment: [fixed, { ...fixed, index: 2, status: 'open' }],
+  })
+})
+
+test('Large PRs use two pinned MCP reads and hash the full Git patch without requesting a remote diff', (t) => {
+  const { repo, base, destination, target } = fixture(t)
+  git(repo, 'switch', '-q', 'feature')
+  writeFileSync(join(repo, 'big.txt'), 'a'.repeat(9 * 1024 * 1024) + '\n')
+  git(repo, 'add', '--', 'big.txt')
+  git(repo, 'commit', '-qm', 'large fixture')
+  const head = git(repo, 'rev-parse', 'HEAD')
+  git(repo, 'switch', '-q', 'main')
+  const pr = {
+    url,
+    id: 39,
+    state: 'OPEN',
+    source: 'feature',
+    destination: 'main',
+    sourceRepo: 'team/project',
+    destinationRepo: 'team/project',
+    head: head.slice(0, 12),
+    base: destination.slice(0, 12),
+  }
+  function take(first = {}, second = {}) {
+    const calls = []
+    const info = reviewSnapshot(
+      'example',
+      repo,
+      target,
+      {},
+      (id, metadataOnly) => {
+        assert.deepEqual(id, target)
+        calls.push(metadataOnly)
+        return { ...pr, ...(calls.length === 1 ? first : second) }
+      },
+      (dir, remote, src, dst) => {
+        git(dir, 'fetch', '--quiet', repo, src + ':refs/heads/candidate', dst + ':refs/heads/destination')
+      },
+      join(repo, 'copies'),
+    )
+    assert.deepEqual(calls, [true, true])
+    return info
+  }
+  const info = take()
+  assert.equal(info.comparison.verification, 'mcp-revisions')
+  assert.equal(info.comparison.files, 3)
+  assert.equal(info.head, head)
+  assert.equal(info.baseline, base)
+  const patch = execFileSync('git', ['diff', '--no-renames', '--full-index', base, head], {
+    cwd: repo,
+    maxBuffer: 12 * 1024 * 1024,
+  })
+  assert.ok(patch.length > 8 * 1024 * 1024)
+  assert.equal(info.comparison.bytes, patch.length)
+  assert.equal(info.comparison.sha256, createHash('sha256').update(patch).digest('hex'))
+  assert.equal(existsSync(join(info.workspace, '.git/objects/info/alternates')), false)
+  for (const invalid of [
+    { sourceRepo: 'other/project' },
+    { destinationRepo: null },
+    { head: null },
+    { base: destination.slice(0, 6) },
+  ])
+    assert.throws(() => take(invalid), ReviewError)
+  for (const invalid of [{ source: 'other' }, { head: '012345678901' }, { base: null }, { state: 'MERGED' }])
+    assert.throws(() => take({}, invalid), ReviewError)
+})
+
+test('Revision-based comments recheck both MCP tips, Git tips and repository identity', (t) => {
+  const { load, deps, sent } = complete(t)
+  const d = load(),
+    id = d.review.findings[0].id
+  d.comparison.verification = 'mcp-revisions'
+  const metadata = {
+    ...deps.read({ workspaceId: 'team', repoId: 'project', prId: 39 }),
+    diff: undefined,
+    sourceRepo: 'team/project',
+    destinationRepo: 'team/project',
+    head: d.head.slice(0, 12),
+    base: d.comparison.destinationHead.slice(0, 12),
+  }
+  const send = (change) =>
+    postFinding(d, id, {
+      ...deps,
+      read: (_, metadataOnly) => {
+        assert.equal(metadataOnly, true)
+        return { ...metadata, ...change }
+      },
+    })
+  for (const bad of [{ head: null }, { base: 'bad' }, { sourceRepo: 'fork/project' }, { state: 'DECLINED' }])
+    assert.throws(() => send(bad))
+  assert.equal(sent.length, 0)
+  assert.equal(send({}).commentId, 27)
+  assert.equal(sent[0][4].head, d.head)
+  assert.equal(sent[0][4].base, d.comparison.destinationHead)
 })

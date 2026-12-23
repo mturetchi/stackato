@@ -325,7 +325,7 @@ test('Re-review pins only the PR from the current conversation and reloads it th
   const send = (text, mode = 'auto', id = randomUUID()) => call(path + '/messages', { text, id, mode })
   const link = 'https://bitbucket.org/team/project/pull-requests/39'
   const text = 'the PR is updated, please perform a code review again'
-  await send('Review this pull request.\n' + link)
+  const first = await send('Review this pull request.\n' + link)
   await call(preview, { text, conversation: other }, 400)
   await call('projects/feed-monitor/preview', { text, conversation }, 400)
   await call(preview, { text }, 400)
@@ -333,6 +333,9 @@ test('Re-review pins only the PR from the current conversation and reloads it th
   for (const prompt of [
     text,
     'Review it again',
+    'Review the latest changes',
+    'please review, the user fixed your observations',
+    'Verifică dacă s-au rezolvat observațiile',
     'PR-ul a fost actualizat, fă din nou review',
     'Revizuiește din nou',
   ]) {
@@ -342,7 +345,7 @@ test('Re-review pins only the PR from the current conversation and reloads it th
     assert.equal(plan.write || plan.push, false)
   }
   for (const prompt of [
-    'Review the latest changes',
+    'Review the latest changes in my local checkout',
     'Review local changes again',
     'Do not review this PR again',
     'Should I review the PR again?',
@@ -364,12 +367,17 @@ test('Re-review pins only the PR from the current conversation and reloads it th
   assert.equal(history.messages.at(-2).text, resolved)
   assert.equal(launched[1].text, resolved)
   assert.equal(launched[1].preview.target.prId, 39)
+  assert.deepEqual(
+    launched[1].history.map(({ id, card }) => ({ id, card })),
+    [{ id: first.id, card: 'hermes-style~t_demo' }],
+  )
   const agents = ws.agents
   ws.agents = async () => (await agents()).filter((a) => a.role !== 'reviewer')
   const pending = await send(text)
   ws.agents = agents
   await send('Review PR #40')
   assert.equal(launched.at(-1).preview.target.prId, 40)
+  assert.deepEqual(launched.at(-1).history, [])
   await call(preview, { conversation, text }, 400)
   await call('tasks/' + pending.id + '/retry', {})
   assert.equal(launched.at(-1).text, resolved)
@@ -377,4 +385,90 @@ test('Re-review pins only the PR from the current conversation and reloads it th
   assert.equal((await call(preview, { conversation, text: 'Review PR #39' })).target.prId, 39)
   git(repo, 'remote', 'set-url', 'origin', 'git@bitbucket.org:team/different.git')
   await call(preview, { conversation, text: 'Review ' + link }, 400)
+})
+
+test('PR preparation errors can retry the same request without reauthentication or duplicate cards', async (t) => {
+  const { ws, call, launched } = await fixture(t)
+  const run = ws.run
+  let attempts = 0
+  ws.run = async (job, data) => {
+    if (job === 'launch' && ++attempts === 1)
+      throw Object.assign(Error('PR metadata timed out.'), { review: true })
+    return run(job, data)
+  }
+  const id = randomUUID(),
+    request = randomUUID()
+  const path = 'conversations/' + id
+  await call('conversations', { id, project: 'feed-monitor' })
+  await call(path + '/messages', { id: request, text: 'Review local changes', mode: 'task' })
+  const failed = (await call(path)).requests[0]
+  assert.equal(failed.stage, 'review-error')
+  assert.equal(failed.error, 'PR metadata timed out.')
+  assert.equal(failed.card, null)
+  await call('tasks/' + request + '/retry', {})
+  await call('tasks/' + request + '/retry', {})
+  const result = (await call(path)).requests
+  assert.equal(result.length, 1)
+  assert.equal(result[0].id, request)
+  assert.equal(result[0].stage, 'assigned')
+  assert.equal(result[0].error, null)
+  assert.equal(launched.length, 1)
+})
+
+test('Review latest revision uses the original PR conversation and deduplicates concurrent retries', async (t) => {
+  const { ws, call, launched } = await fixture(t)
+  const { git } = await import('../scripts/core.mjs')
+  const original = readRegistry()
+  const repo = mkdtempSync(join(home, 'rerun-'))
+  git(repo, 'init', '-q')
+  git(
+    repo,
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@example.invalid',
+    'commit',
+    '--allow-empty',
+    '-qm',
+    'fixture',
+  )
+  git(repo, 'remote', 'add', 'origin', 'git@bitbucket.org:team/project.git')
+  const project = 'hermes-style'
+  save(registry, { ...original, [project]: { repo } })
+  t.after(() => save(registry, original))
+  const conversation = randomUUID()
+  await call('conversations', { id: conversation, project })
+  const url = 'https://bitbucket.org/team/project/pull-requests/40'
+  const old = await call('conversations/' + conversation + '/messages', {
+    id: randomUUID(),
+    text: 'Review ' + url,
+    mode: 'task',
+  })
+  const key = project + '~t_demo'
+  const run = ws.run
+  ws.run = async (job, data) => {
+    if (job === 'details')
+      return {
+        cards: [{ root: key, status: 'done' }],
+        review: { current: true },
+        comparison: {
+          prId: 40,
+          repoId: 'project',
+          workspaceId: 'team',
+          url,
+        },
+      }
+    return run(job, data)
+  }
+  const path = 'tasks/' + key + '/review-again'
+  await call(path, {}, 400)
+  await call(path, { confirm: true, prId: 1 }, 400)
+  await call(path, { confirm: true }, 403, { origin: 'https://example.org' })
+  const [one, two] = await Promise.all([call(path, { confirm: true }), call(path, { confirm: true })])
+  assert.deepEqual(one, two)
+  assert.equal(one.conversation, conversation)
+  assert.equal(launched.length, 2)
+  assert.equal(launched[1].history[0].id, old.id)
+  assert.equal(launched[1].preview.target.prId, 40)
+  assert.equal(launched[1].preview.write || launched[1].preview.push, false)
 })

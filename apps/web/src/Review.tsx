@@ -1,13 +1,33 @@
-import { useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowUpRight, CheckCircle2, FileWarning, MessageSquareText, Send } from 'lucide-react'
 import { api, Button, Modal, pretty, Stamp, type Detail } from './ui'
 
-export function ReviewReport({ task, detail }: { task: string; detail: Detail }) {
+export function ReviewReport({
+  task,
+  detail,
+  openReview,
+}: {
+  task: string
+  detail: Detail
+  openReview: (conversation: string) => void
+}) {
   const client = useQueryClient()
   const [selection, select] = useState<string[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [progress, setProgress] = useState('')
+  const locked = useRef(false)
+  const status = useQuery({
+    queryKey: ['comment-status', task],
+    queryFn: () =>
+      api<{ current: boolean; message: string; canRefresh: boolean }>('tasks/' + task + '/comment-status'),
+    enabled: selection !== null,
+    retry: false,
+    refetchOnWindowFocus: false,
+    gcTime: 0,
+  })
+  const verified = status.data?.current && !status.isFetching && !status.error
   const review = detail.review
   const pr = detail.comparison
   if (!review) return null
@@ -18,13 +38,14 @@ export function ReviewReport({ task, detail }: { task: string; detail: Detail })
   const chosen = pending.filter((f) => selection?.includes(f.id))
   const canPost = !!pr && review.current && !detail.stale && complete && !detail.write
   const approved = review.verdict === 'approve' && !!detail.approval && !detail.stale
-  const title = detail.stale
-    ? 'Review out of date'
-    : approved
-      ? 'Approved'
-      : review.verdict === 'changes-required'
-        ? 'Changes required'
-        : 'Approval unverified'
+  const title =
+    detail.stale || status.data?.current === false
+      ? 'Review out of date'
+      : approved
+        ? 'Approved'
+        : review.verdict === 'changes-required'
+          ? 'Changes required'
+          : 'Approval unverified'
   const source = (path: string) => {
     const m = /^(.+):(\d+)/.exec(path)
     if (!pr || !m || m[1].split('/').includes('..')) return <code>{path}</code>
@@ -44,18 +65,45 @@ export function ReviewReport({ task, detail }: { task: string; detail: Detail })
     )
   }
   async function publish() {
-    if (!canPost || !chosen.length || busy) return
+    if (!canPost || !chosen.length || locked.current || !verified) return
+    locked.current = true
     setBusy(true)
     setError('')
+    let sent = 0
     try {
       for (const f of chosen) {
-        await api('tasks/' + task + '/comments', { finding: f.id, confirm: true })
+        setProgress('Posting comment ' + (sent + 1) + ' of ' + chosen.length + ' · ' + sent + ' confirmed')
+        const receipt = await api('tasks/' + task + '/comments', { finding: f.id, confirm: true })
+        if (!receipt?.commentId) throw Error('Bitbucket did not confirm the comment.')
+        sent++
+        select((ids) => ids?.filter((id) => id !== f.id) ?? null)
       }
+      select(null)
+    } catch (e: any) {
+      setError(sent + ' of ' + chosen.length + ' confirmed. ' + e.message)
+      void status.refetch()
+    } finally {
+      await client.invalidateQueries({ queryKey: ['detail'] })
+      setProgress('')
+      locked.current = false
+      setBusy(false)
+    }
+  }
+  async function reviewAgain() {
+    if (locked.current || !status.data?.canRefresh) return
+    locked.current = true
+    setBusy(true)
+    setProgress('Preparing the latest read-only review…')
+    setError('')
+    try {
+      const next = await api('tasks/' + task + '/review-again', { confirm: true })
+      select(null)
+      openReview(next.conversation)
     } catch (e: any) {
       setError(e.message)
     } finally {
-      await client.invalidateQueries({ queryKey: ['detail'] })
-      select(null)
+      setProgress('')
+      locked.current = false
       setBusy(false)
     }
   }
@@ -91,10 +139,31 @@ export function ReviewReport({ task, detail }: { task: string; detail: Detail })
         )}
         <code>{detail.head.slice(0, 8)}</code>
         <span>{detail.files.length} files</span>
+        {pr?.verification === 'mcp-revisions' && <span>Git comparison · MCP-verified revisions</span>}
         <span>
           {findings.length} {findings.length === 1 ? 'finding' : 'findings'}
         </span>
       </div>
+      {!!review.reassessment?.length && (
+        <div className="review-evidence">
+          <details open>
+            <summary>
+              Prior findings · {review.reassessment.filter((row) => row.status === 'fixed').length} of{' '}
+              {review.reassessment.length} fixed since {detail.previousReview?.revision.slice(0, 8)}
+            </summary>
+            {review.reassessment.map((row, i) => (
+              <div className="hand" key={i}>
+                <strong className={row.status === 'fixed' ? 'text-accent' : 'warning'}>
+                  {pretty(row.status)}
+                </strong>
+                {' · '}
+                {i + 1}. {row.title}
+                <p>{row.evidence}</p>
+              </div>
+            ))}
+          </details>
+        </div>
+      )}
       {pr && !!findings.length && (
         <div className="review-toolbar">
           <span>
@@ -108,6 +177,7 @@ export function ReviewReport({ task, detail }: { task: string; detail: Detail })
               onClick={() => {
                 setError('')
                 select(pending.map((f) => f.id))
+                void status.refetch()
               }}
             >
               Preview comments
@@ -115,9 +185,9 @@ export function ReviewReport({ task, detail }: { task: string; detail: Detail })
           )}
         </div>
       )}
-      {error && (
+      {!selection && (error || status.data?.message) && (
         <p role="alert" className="warning">
-          {error}
+          {error || status.data?.message}
         </p>
       )}
       {pr && !review.current && (
@@ -213,30 +283,58 @@ export function ReviewReport({ task, detail }: { task: string; detail: Detail })
             </b>{' '}
             at <code>{detail.head.slice(0, 8)}</code>. The PR approval status stays unchanged.
           </p>
-          {pending.map((f) => (
-            <label key={f.id} className="comment-preview">
-              <input
-                type="checkbox"
-                disabled={busy}
-                checked={selection.includes(f.id)}
-                onChange={(e) =>
-                  select(e.target.checked ? [...selection, f.id] : selection.filter((id) => id !== f.id))
-                }
-              />
-              <span>
-                <b>{f.anchor ? 'Inline · ' + f.anchor.path + ':' + f.anchor.line : 'General PR comment'}</b>
-                <span className="block whitespace-pre-wrap mt-2">{f.body}</span>
-              </span>
-            </label>
-          ))}
-          <div className="row mt-4">
-            <Button variant="secondary" disabled={busy} onClick={() => select(null)}>
-              Cancel
-            </Button>
-            <Button disabled={busy || !chosen.length || !canPost} onClick={publish}>
-              <Send size={14} />
-              {busy ? 'Posting…' : 'Post ' + chosen.length + (chosen.length === 1 ? ' comment' : ' comments')}
-            </Button>
+          <div className="comment-list">
+            {pending.map((f) => (
+              <label key={f.id} className="comment-preview">
+                <input
+                  type="checkbox"
+                  disabled={busy}
+                  checked={selection.includes(f.id)}
+                  onChange={(e) =>
+                    select(e.target.checked ? [...selection, f.id] : selection.filter((id) => id !== f.id))
+                  }
+                />
+                <span>
+                  <b>{f.anchor ? 'Inline · ' + f.anchor.path + ':' + f.anchor.line : 'General PR comment'}</b>
+                  <span className="block whitespace-pre-wrap mt-2">{f.body}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+          <div className="comment-actions">
+            {progress && <p role="status">{progress}</p>}
+            {error && (
+              <p role="alert" className="warning">
+                {error}
+              </p>
+            )}
+            {status.isFetching && !busy && <p role="status">Checking the current Bitbucket revision…</p>}
+            {!status.isFetching && (status.error || status.data?.message) && (
+              <p role="alert" className="warning">
+                {status.error?.message || status.data?.message}
+              </p>
+            )}
+            <div className="row">
+              <Button variant="secondary" disabled={busy} onClick={() => select(null)}>
+                Cancel
+              </Button>
+              {!status.isFetching && status.data?.canRefresh ? (
+                <Button disabled={busy} onClick={reviewAgain}>
+                  Review latest revision
+                </Button>
+              ) : !status.isFetching && (status.error || status.data?.current === false) ? (
+                <Button disabled={busy} onClick={() => void status.refetch()}>
+                  Check again
+                </Button>
+              ) : (
+                <Button disabled={busy || !chosen.length || !canPost || !verified} onClick={publish}>
+                  <Send size={14} />
+                  {busy
+                    ? 'Posting…'
+                    : 'Post ' + chosen.length + (chosen.length === 1 ? ' comment' : ' comments')}
+                </Button>
+              )}
+            </div>
           </div>
         </Modal>
       )}

@@ -220,11 +220,16 @@ try {
   assert.equal(await input.inputValue(), followUp)
   await page.getByLabel('Remove pull request').click()
   await input.clear()
+  const observations = 'please review, the user fixed your observations'
   await page.route('**/api/projects/feed-monitor/preview', (route) => {
-    assert.deepEqual(route.request().postDataJSON(), { text: followUp, conversation: saved.id, mode: 'auto' })
+    assert.deepEqual(route.request().postDataJSON(), {
+      text: observations,
+      conversation: saved.id,
+      mode: 'auto',
+    })
     return route.fulfill({ json: { suggested: 'review-change', target: { prId: 39 }, write: false } })
   })
-  await input.fill(followUp)
+  await input.fill(observations)
   await page.getByText(/Atlassian MCP · PR #39 · Latest revision/).waitFor()
   await page.unrouteAll()
   assert.equal(launches.length, 1)
@@ -278,9 +283,23 @@ try {
   let live = true
   let count = 1234
   const posted = []
+  let moved = true
+  let interrupted = true
   const at = Date.UTC(2026, 11, 22, 14, 38)
   ws.run = async (job, data) => {
+    if (job === 'commentStatus')
+      return moved
+        ? {
+            current: false,
+            message: 'PR #1 moved from 12345678 to 44e683df. Review the latest revision before posting.',
+            canRefresh: true,
+          }
+        : { current: true, message: '', canRefresh: false }
     if (job === 'comment') {
+      if (data.finding.startsWith('b') && interrupted) {
+        interrupted = false
+        throw Error('Remote verification interrupted.')
+      }
       posted.push(data.finding)
       return { commentId: 100 }
     }
@@ -332,6 +351,7 @@ try {
         },
       ],
       head: '12345678',
+      previousReview: { revision: 'a3927e96', files: 28, titles: ['Old check', 'Old guard'] },
       results: {},
       files: ['path.md'],
       required: [],
@@ -350,6 +370,14 @@ try {
             reported: at + 1000,
             verdict: 'changes-required',
             current: true,
+            reassessment: [
+              {
+                title: 'Old check',
+                status: 'fixed',
+                evidence: 'The updated check now fails on the old input.',
+              },
+              { title: 'Old guard', status: 'open', evidence: 'The guard still skips empty lists.' },
+            ],
             checks: ['Passed'],
             limits: [],
             evidence: [],
@@ -384,6 +412,8 @@ try {
   await page.reload()
   const review = page.getByRole('region', { name: 'Review findings' })
   await review.getByText('Changes required').waitFor()
+  await review.getByText('Prior findings · 1 of 2 fixed since a3927e96').waitFor()
+  await review.getByText('The guard still skips empty lists.').waitFor()
   assert.equal(await review.locator('article').count(), 2)
   assert.ok((await page.locator('.message time').count()) >= 4)
   assert.equal(
@@ -397,15 +427,23 @@ try {
   )
   const preview = review.getByRole('button', { name: 'Preview comments' })
   await preview.click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByText(/PR #1 moved from/).waitFor()
+  await dialog.getByRole('button', { name: 'Review latest revision' }).waitFor()
+  assert.equal(await dialog.getByRole('button', { name: /^Post/ }).count(), 0)
+  moved = false
   await page.getByRole('button', { name: 'Cancel' }).click()
   assert.deepEqual(posted, [])
   await preview.click()
-  await page.getByRole('checkbox').nth(1).uncheck()
-  await page.getByRole('button', { name: 'Post 1 comment', exact: true }).click()
-  await review.getByText('Posted to Bitbucket').waitFor()
-  await page.reload()
-  await review.getByText('Posted to Bitbucket').waitFor()
+  await page.getByRole('button', { name: 'Post 2 comments', exact: true }).click()
+  await dialog.getByText(/1 of 2 confirmed. Remote verification interrupted/).waitFor()
   assert.deepEqual(posted, ['a'.repeat(64)])
+  await page.getByRole('button', { name: 'Post 1 comment', exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  await review.getByText('Posted to Bitbucket').nth(1).waitFor()
+  await page.reload()
+  await review.getByText('Posted to Bitbucket').nth(1).waitFor()
+  assert.deepEqual(posted, ['a'.repeat(64), 'b'.repeat(64)])
   await page.getByRole('button', { name: 'View assignment' }).click()
   await page.getByText('Agent activity · 1 assignments').click()
   await page

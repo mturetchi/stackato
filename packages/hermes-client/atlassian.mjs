@@ -40,7 +40,8 @@ function parse(raw) {
   if (response.error) throw Error('Atlassian MCP · ' + response.error)
   return response
 }
-export const readPullRequest = (target) => lookup('review', target)
+export const readPullRequest = (target, metadataOnly = false) =>
+  lookup(metadataOnly ? 'metadata' : 'review', target)
 export const listPullRequests = (target) => lookup('list', target)
 
 function lookup(action, target) {
@@ -48,18 +49,23 @@ function lookup(action, target) {
   let output
   try {
     output = execFileSync(python, [...args, action, JSON.stringify(target)], { ...options, stdio: 'pipe' })
-  } catch {
-    throw Error('Atlassian MCP · PR lookup failed or exceeded the response limit. Check Settings.')
+  } catch (error) {
+    const operation = { list: 'PR list', metadata: 'PR metadata', review: 'PR diff' }[action]
+    if (error.code === 'ETIMEDOUT')
+      throw Error(`Atlassian MCP · ${operation} timed out after 75 seconds. Retry the request.`)
+    if (error.code === 'ENOBUFS')
+      throw Error(`Atlassian MCP · ${operation} exceeded the 8 MiB response limit.`)
+    throw Error(`Atlassian MCP · ${operation} process failed. Retry the request.`)
   }
   return parse(output)
 }
-export function addComment(target, body, anchor, sha256) {
+export function addComment(target, body, anchor, sha256, revisions) {
   const { python, args, options } = runtime()
   return parse(
     execFileSync(python, [...args, 'comment'], {
       ...options,
       stdio: 'pipe',
-      input: JSON.stringify({ target, body, anchor, sha256 }),
+      input: JSON.stringify({ target, body, anchor, sha256, revisions }),
     }),
   )
 }

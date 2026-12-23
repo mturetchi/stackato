@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { join, dirname } from 'node:path'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { closeSync, mkdtempSync, openSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { git } from './core.mjs'
 import { snapshot } from './snapshot.mjs'
@@ -10,13 +10,17 @@ import { readPullRequest, listPullRequests } from '../packages/hermes-client/atl
 export const hasPullRequest = (text) => /bitbucket\.org\/[^\s]*pull-requests\//i.test(text)
 const normalized = (text) => (text ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 const prName = /\b(?:pr|pull[ -]request)(?:-?ul)?\b/
-const repeat =
-  /\b(?:again|re-?review|another review|once more|din nou|inca o data|mai (?:fa|verifica|revizuieste)|iar)\b/
-const local = /\b(?:local(?:ly|e|a)?|working tree|worktree|uncommitted|staged)\b/
+const local = /\b(?:local(?:ly|e|a)?|working tree|worktree|uncommitted|staged|checkout)\b/
+const findings = /\b(?:findings?|observations?|feedback|review comments?|observati\w*|constatari\w*)\b/
+
+export function followsFindings(text) {
+  const s = normalized(text)
+  return findings.test(s) && /review|revizui|verific|check|retest/.test(s) && !local.test(s)
+}
 
 export function requiresComparison(text) {
   const s = normalized(text)
-  return hasPullRequest(text) || (prName.test(s) && /review|revizui/.test(s))
+  return hasPullRequest(text) || (prName.test(s) && /review|revizui/.test(s)) || followsFindings(s)
 }
 
 export const reviewUrl = ({ workspaceId, repoId, prId }) =>
@@ -27,7 +31,8 @@ export function resolveReview(repo, text, previous) {
   if (hasPullRequest(text)) return text
   const s = normalized(text)
   const explicit = prName.test(s)
-  if (!explicit && (local.test(s) || !repeat.test(s) || !previous.length)) return text
+  // The review workflow inherits its conversation target regardless of phrasing.
+  if (!explicit && (local.test(s) || (!previous.length && !followsFindings(s)))) return text
   const numbers = new Set(
     Array.from(s.matchAll(/\b(?:pr|pull[ -]request)(?:-?ul)?\s*#?\s*(\d+)\b/g), (m) => Number(m[1])),
   )
@@ -123,6 +128,31 @@ function branch(repo, name) {
   return ref
 }
 const hash = (data) => createHash('sha256').update(data).digest('hex')
+// Leave headroom for JSON escaping and the MCP envelope in the 8 MiB transport.
+const inlineLimit = 4 * 1024 * 1024
+
+export function matchesRevisions(pr, target, head, base) {
+  const repo = target.workspaceId + '/' + target.repoId
+  const matches = (full, prefix) =>
+    /^[0-9a-f]{40}$/.test(full) && /^[0-9a-f]{12,40}$/.test(prefix) && full.startsWith(prefix)
+  return (
+    pr.sourceRepo === repo && pr.destinationRepo === repo && matches(head, pr.head) && matches(base, pr.base)
+  )
+}
+
+export function fileDigest(path) {
+  const digest = createHash('sha256')
+  const fd = openSync(path, 'r')
+  try {
+    const block = Buffer.allocUnsafe(256 * 1024)
+    let count
+    while ((count = readSync(fd, block))) digest.update(block.subarray(0, count))
+    return digest.digest('hex')
+  } finally {
+    closeSync(fd)
+  }
+}
+
 function fetchBranches(repo, remote, source, destination) {
   execFileSync(
     'git',
@@ -151,22 +181,36 @@ export function reviewSnapshot(
   fetchRefs = fetchBranches,
   storage,
 ) {
-  let pr
-  try {
-    pr = lookup(target)
-  } catch (e) {
-    throw new ReviewError(e.message)
-  }
   const url = reviewUrl(target)
-  if (pr.url !== url || pr.id !== target.prId || pr.state !== 'OPEN' || !pr.diff?.trim())
-    throw new ReviewError(
-      'Atlassian MCP did not return an open matching PR with a complete diff. Check the link and access.',
+  function read(metadataOnly) {
+    let pr
+    try {
+      pr = lookup(target, metadataOnly)
+    } catch (e) {
+      throw new ReviewError(e.message)
+    }
+    if (pr.url !== url || pr.id !== target.prId || pr.state !== 'OPEN')
+      throw new ReviewError('Atlassian MCP did not return an open matching PR. Check the link and access.')
+    if (
+      [pr.sourceRepo, pr.destinationRepo].some(
+        (name) => name && name !== target.workspaceId + '/' + target.repoId,
+      )
     )
+      throw new ReviewError(
+        'This PR uses a different source or destination repository. Fork reviews are unavailable.',
+      )
+    return pr
+  }
+  const pr = read(true)
   const temp = mkdtempSync(join(tmpdir(), 'stackato-review-'))
   let info
   try {
     // Read both named refs into a private object database. No writes to the registered checkout.
     git(temp, 'init', '--bare', '--quiet', '--template=')
+    // Reuse objects only in the disposable fetch repository. The exported
+    // snapshot gets its own index and never inherits the local object store.
+    const objects = git(repo, 'rev-parse', '--path-format=absolute', '--git-path', 'objects')
+    if (!/[\r\n]/.test(objects)) writeFileSync(join(temp, 'objects/info/alternates'), objects + '\n')
     const source = branch(repo, pr.source)
     const destination = branch(repo, pr.destination)
     try {
@@ -192,33 +236,55 @@ export function reviewSnapshot(
     const base = git(temp, 'merge-base', destinationHead, head)
     if ((pr.head && !head.startsWith(pr.head)) || (pr.base && !destinationHead.startsWith(pr.base)))
       throw new ReviewError('The PR changed during lookup. Retry to load its latest revision.')
-    // Bitbucket abbreviates blob IDs according to repository size. Reproduce
-    // its Git format locally and still require an exact match of every byte.
-    const diff = (width) =>
-      execFileSync(
-        'git',
-        [
-          'diff',
-          '--no-ext-diff',
-          '--no-textconv',
-          '--no-color',
-          '--abbrev=' + width,
-          '--src-prefix=a/',
-          '--dst-prefix=b/',
-          base,
-          head,
-          '--',
-        ],
-        { cwd: temp, maxBuffer: 8 * 1024 * 1024 },
-      )
-    const remotePatch = Buffer.from(pr.diff)
-    const width = /^index ([0-9a-f]{7,12})\.\.[0-9a-f]+(?: |$)/m.exec(pr.diff)?.[1].length ?? 7
-    let patch = diff(width)
-    if (width !== 7 && !patch.equals(remotePatch)) patch = diff(7)
-    if (!patch.length || !patch.equals(remotePatch))
-      throw new ReviewError(
-        'The Git comparison differs from the Atlassian MCP diff. Check for moved branches, forks or truncated results and retry.',
-      )
+    const args = [
+      'diff',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--no-color',
+      '--src-prefix=a/',
+      '--dst-prefix=b/',
+    ]
+    const path = join(temp, 'comparison.patch')
+    execFileSync('git', [...args, '--no-renames', '--full-index', '--output=' + path, base, head, '--'], {
+      cwd: temp,
+      timeout: 30000,
+      stdio: 'pipe',
+    })
+    const bytes = statSync(path).size
+    if (!bytes) throw new ReviewError('There are no changes between the merge base and PR head.')
+    const large = bytes > inlineLimit
+    if (large && !matchesRevisions(pr, target, head, destinationHead))
+      throw new ReviewError('Large PR requires both repository names and commit IDs from Atlassian MCP.')
+    const confirmed = read(large)
+    if (
+      confirmed.source !== pr.source ||
+      confirmed.destination !== pr.destination ||
+      (confirmed.head && !head.startsWith(confirmed.head)) ||
+      (confirmed.base && !destinationHead.startsWith(confirmed.base)) ||
+      (large && !matchesRevisions(confirmed, target, head, destinationHead))
+    )
+      throw new ReviewError('The PR changed during lookup. Retry to load its latest revision.')
+    let sha256
+    if (large) {
+      sha256 = fileDigest(path)
+    } else {
+      // Preserve exact MCP patch verification for inline diffs, including Git's abbreviated blob IDs.
+      if (!confirmed.diff?.trim()) throw new ReviewError('Atlassian MCP returned an empty PR diff.')
+      const diff = (width) =>
+        execFileSync('git', [...args, '--abbrev=' + width, base, head, '--'], {
+          cwd: temp,
+          maxBuffer: 8 * 1024 * 1024,
+        })
+      const remotePatch = Buffer.from(confirmed.diff)
+      const width = /^index ([0-9a-f]{7,12})\.\.[0-9a-f]+(?: |$)/m.exec(confirmed.diff)?.[1].length ?? 7
+      let patch = diff(width)
+      if (width !== 7 && !patch.equals(remotePatch)) patch = diff(7)
+      if (!patch.equals(remotePatch))
+        throw new ReviewError(
+          'The Git comparison differs from the Atlassian MCP diff. Check for moved branches, forks or truncated results and retry.',
+        )
+      sha256 = hash(patch)
+    }
     git(temp, 'symbolic-ref', 'HEAD', 'refs/heads/candidate')
     info = snapshot(id, temp, { base, nuget: options.nuget }, storage)
     const expected = git(temp, 'diff', '--no-renames', '--name-only', '-z', base, head, '--')
@@ -246,7 +312,9 @@ export function reviewSnapshot(
         source: pr.source,
         destination: pr.destination,
         destinationHead,
-        sha256: hash(patch),
+        sha256,
+        verification: large ? 'mcp-revisions' : 'mcp-diff',
+        bytes: large ? bytes : Buffer.byteLength(confirmed.diff),
         files: expected.length,
       },
     }
