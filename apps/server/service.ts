@@ -9,6 +9,7 @@ import { home, mkdir, roles, source } from '../../scripts/core.mjs'
 import { plan, project } from '../../packages/core/workspace.mjs'
 import { followsFindings, resolveReview, reviewUrl } from '../../scripts/review.mjs'
 import { bridge } from '../../packages/hermes-client/index.ts'
+import { NotificationCenter } from './notifications.ts'
 import type { Agent, Line, Login, Provider } from '../../packages/contracts/index.ts'
 
 export const ui = join(home, 'ui')
@@ -37,6 +38,7 @@ function discussion(text: string) {
 }
 export class Workspace {
   db: DatabaseSync
+  notifications: NotificationCenter
   events = new EventEmitter()
   live = new Map<string, { stream: string; tool: string }>()
   signins = new Map<string, Login>()
@@ -59,6 +61,7 @@ export class Workspace {
       CREATE TABLE IF NOT EXISTS preferences(key TEXT PRIMARY KEY,value TEXT);
       CREATE TABLE IF NOT EXISTS tests(role TEXT PRIMARY KEY,model TEXT,effort TEXT,verified INTEGER);
       CREATE TABLE IF NOT EXISTS logins(digest TEXT PRIMARY KEY,expires INTEGER);`)
+    this.notifications = new NotificationCenter(this)
   }
   one(sql: string, ...params: any[]): Row | undefined {
     return this.db.prepare(sql).get(...params)

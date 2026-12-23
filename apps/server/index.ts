@@ -73,6 +73,19 @@ export function app(workspace: Workspace, port = 41768) {
     return { online: !!gateway, version: gateway?.version, installed: agents.filter((a) => a.ready).length }
   })
   api.get('/api/projects', async () => projects())
+  api.get('/api/notifications', async () => ws.notifications.feed())
+  api.post('/api/notifications/read', async (req) => {
+    const selection = dto.notificationRead.parse(req.body)
+    if ('through' in selection) ws.sql('UPDATE notifications SET seen=1 WHERE id<=?', selection.through)
+    else ws.sql('UPDATE notifications SET seen=1 WHERE id=?', selection.id)
+    return ws.notifications.feed()
+  })
+  api.post('/api/notifications/test', async (req) => {
+    z.object({}).strict().parse(req.body)
+    if (!ws.notifications.enabled()) throw Error('Enable desktop notifications first.')
+    await ws.notifications.send('Stackato notifications', 'Desktop notifications are working.')
+    return { ok: true }
+  })
   api.get('/api/agents', async () => ws.agents())
   let oauth: AbortController | undefined
   let atlassian: dto.Atlassian | undefined
@@ -290,6 +303,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   api.get('/instance', async () => hash(instance))
   await api.listen({ host: '127.0.0.1', port: 41768 })
   writeFileSync(join(ui, 'instance'), instance, { mode: 0o600 })
+  const stopWatching = ws.notifications.watch()
+  api.server.once('close', stopWatching)
   ws.recover()
   console.log('Stackato listening on loopback.')
 }

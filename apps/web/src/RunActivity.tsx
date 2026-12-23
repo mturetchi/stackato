@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react'
-import { Activity, Clock3, Layers, Wrench, Coins } from 'lucide-react'
+import { Activity, Clock3, Layers, Wrench, Coins, ArrowRight, CornerDownLeft, ArrowDown } from 'lucide-react'
 import type { ModelRun, RunEvent } from '../../../packages/contracts/index'
-import { Stamp, roleName, type Card } from './ui'
+import { Stamp, roleName, Badge, Glyph, type Detail } from './ui'
+
+import Markdown from 'react-markdown'
+import { activitySteps, type ActivityStep } from './timeline'
 
 const numbers = new Intl.NumberFormat('en-US')
 const amount = (n?: number) => (n == null ? '—' : numbers.format(n))
@@ -160,48 +163,146 @@ function Attempt({ run, live, compact = false }: { run: ModelRun; live: boolean;
   )
 }
 
-export function RunActivity({
-  card,
-  models,
-  compact = false,
-}: {
-  card: Card
-  models?: ModelRun[]
-  compact?: boolean
-}) {
-  const runs = models?.filter((m) => m.card === card.card && m.run != null) ?? []
-  const latest = runs.at(-1)
-  const last = latest?.role === card.role ? latest : undefined
-  const previous = last ? runs.slice(0, -1) : runs
-  const live = card.status === 'running' && !last?.ended
+function Route({ step }: { step: ActivityStep }) {
   return (
-    <>
-      {last ? (
-        <Attempt key={last.run} run={last} live={live} compact={compact} />
-      ) : (
-        !compact &&
-        card.model && (
-          <p>
-            {card.model} · {card.effort} effort
-          </p>
-        )
-      )}
-      {!compact && previous.length > 0 && (
-        <details className="prior-runs">
-          <summary>Previous runs · {previous.length}</summary>
-          {previous
-            .slice()
-            .reverse()
-            .map((r) => (
-              <div key={r.run}>
-                <strong>
-                  {roleName(r.role)} · {r.status}
-                </strong>
-                <Attempt run={r} live={false} />
-              </div>
-            ))}
+    <span className="handoff-route">
+      {roleName(step.role)} <ArrowRight size={14} /> {roleName(step.to!)}
+    </span>
+  )
+}
+
+function Handoff({ step }: { step: ActivityStep }) {
+  const { text, run, status, round } = step
+  const returned = status === 'changes_requested'
+  const review = status === 'review_requested'
+  const notes = run?.reviewNotes || []
+  return (
+    <div id={'handoff-' + step.key} className={'handoff ' + status}>
+      <div className="handoff-heading">
+        {returned && <CornerDownLeft size={15} />}
+        <Route step={step} />
+        <span>
+          {returned ? 'Changes requested · Round ' + round : review ? 'Review requested' : 'Next assignment'}
+        </span>
+        <Stamp at={step.ended} />
+      </div>
+      {(text || (returned ? 'No reason recorded.' : 'No summary recorded.'))
+        .split(/\s+(?=F\d+:\s)/)
+        .map((part, index) => {
+          const ref = part.match(/^F\d+:/)?.[0]
+          return (
+            <p key={index} className="whitespace-pre-wrap">
+              {ref && <strong>{ref}</strong>}
+              {part.slice(ref?.length || 0)}
+            </p>
+          )
+        })}
+      {!!notes.length && (
+        <details className="review-notes">
+          <summary>Reviewer comments · {notes.length}</summary>
+          {notes.map((n) => (
+            <div key={n.id}>
+              <Stamp label={'Comment #' + n.id} at={n.at} />
+              <Markdown skipHtml components={{ img: () => null, a: ({ children }) => <>{children}</> }}>
+                {n.text}
+              </Markdown>
+            </div>
+          ))}
         </details>
       )}
-    </>
+    </div>
+  )
+}
+
+export function AgentTimeline({ detail, inspect }: { detail: Detail; inspect?: (id: string) => void }) {
+  const steps = activitySteps(detail)
+  const latest = steps.findLast((s) => s.to)
+  const returns = steps.filter((s) => s.status === 'changes_requested')
+  const lastReturn = returns.at(-1)
+  const jump = (step: ActivityStep) =>
+    document.getElementById('handoff-' + step.key)?.scrollIntoView({ block: 'center' })
+  if (inspect)
+    return (
+      <>
+        {latest && (
+          <button className={'rail-handoff ' + latest.status} onClick={() => inspect(latest.card.id)}>
+            <span>Latest handoff</span>
+            <Route step={latest} />
+            <Stamp at={latest.ended} />
+            {latest.text && <span className="rail-event">{latest.text}</span>}
+          </button>
+        )}
+        {steps.map(({ key, card, role, pass, run, status, started, created }) => (
+          <button className="flowstep" key={key} onClick={() => inspect(card.id)}>
+            <Glyph name={role} />
+            <span>
+              {roleName(role)}
+              {pass > 1 ? ' · ' + pass : ''}
+            </span>
+            <Badge status={status} />
+            <span className="flowstep-details">
+              <small className="block text-muted text-[10px]">
+                {run?.actual || run?.model || card.model} · {run?.effort || card.effort}
+              </small>
+              {run && <Attempt compact run={run} live={status === 'running' && !run.ended} />}
+              <Stamp label={started ? 'Started' : 'Created'} at={started || created} />
+            </span>
+          </button>
+        ))}
+      </>
+    )
+  return (
+    <div className="agent-timeline">
+      {latest && (
+        <div className="handoff-index">
+          <button onClick={() => jump(latest)}>
+            Latest handoff <Route step={latest} /> <ArrowDown size={14} />
+          </button>
+          {lastReturn && (
+            <button className="warning" onClick={() => jump(lastReturn)}>
+              <CornerDownLeft size={14} /> Changes requested · {returns.length}{' '}
+              {returns.length === 1 ? 'round' : 'rounds'}
+            </button>
+          )}
+        </div>
+      )}
+      {steps.map((step) => {
+        const { key, card, role, run, pass, status, started, created, ended } = step
+        return (
+          <div key={key} className="hand agent-step">
+            <div className="row">
+              <span className="flex items-center gap-2">
+                <Glyph name={role} small />
+                {roleName(role)}
+                {pass > 1 && <span className="text-muted text-xs">Run {pass}</span>}
+              </span>
+              <Badge status={status} />
+            </div>
+            <div className="flex flex-wrap gap-x-4 mt-1">
+              <Stamp label="Created" at={created} />
+              <Stamp label="Started" at={started} />
+              <Stamp label="Ended" at={ended} />
+            </div>
+            {run ? (
+              <Attempt run={run} live={status === 'running' && !run.ended} />
+            ) : (
+              card.model && (
+                <p>
+                  {card.model} · {card.effort} effort
+                </p>
+              )
+            )}
+            {step.to ? (
+              <Handoff step={step} />
+            ) : (
+              step.text && <p className="whitespace-pre-wrap">{step.text}</p>
+            )}
+            {!run && card.comment && !card.result && !card.failure && (
+              <Stamp label="Comment" at={card.commentAt} />
+            )}
+          </div>
+        )
+      })}
+    </div>
   )
 }

@@ -537,3 +537,172 @@ test('Fix these observations carries the prior review without granting edits or 
   assert.equal(launched[0].preview.fix.entry.id, previous)
   assert.equal(launched[0].preview.push, false)
 })
+
+test('Notifications track whole workflows across projects, blocks, retries and restarts', async (t) => {
+  const { ws, call } = await fixture(t)
+  const { NotificationCenter } = await import('../apps/server/notifications.ts')
+  const sent = []
+  const deliver = async (...args) => {
+    sent.push(args)
+  }
+  ws.notifications.deliver = deliver
+  const now = Date.now()
+  const card = {
+    id: 't_one',
+    workspace_path: '/fixture',
+    title: 'task · reviewer · confidential',
+    role: 'stackato-reviewer',
+    status: 'running',
+    created_at: now / 1000 - 90,
+  }
+  const follow = { ...card, id: 't_two', role: 'stackato-orchestrator', status: 'todo' }
+  const old = { ...card, id: 't_old', status: 'done', workspace_path: '/old' }
+  const other = { ...card }
+  const read = (id) => (id === 'vivai-va' ? [old, card, follow] : id === 'myidhub' ? [other] : [])
+  const scan = () => ws.notifications.scan(read, now)
+  scan()
+  card.status = 'done'
+  scan()
+  assert.equal((await call('notifications')).unread, 0)
+  Object.assign(follow, {
+    status: 'blocked',
+    block_kind: 'needs_input',
+    reason: 'Which timezone?',
+    event: 15,
+    eventAt: now / 1000,
+    run: 1,
+  })
+  scan()
+  scan()
+  assert.deepEqual(sent, [['Input needed', 'vivai-va']])
+  let feed = await call('notifications')
+  assert.equal(feed.items[0].message, 'Orchestrator · Which timezone?')
+  assert.equal(feed.items[0].card, 'vivai-va~t_one')
+  assert.equal(feed.items[0].at, now)
+  const through = feed.items[0].id
+  ws.notifications = new NotificationCenter(ws)
+  ws.notifications.deliver = deliver
+  scan()
+  assert.equal(sent.length, 1)
+  follow.status = 'running'
+  scan()
+  Object.assign(follow, { status: 'blocked', event: 17, run: 2 })
+  scan()
+  assert.equal(sent.length, 2)
+  other.status = 'archived'
+  scan()
+  assert.equal((await call('notifications')).items[0].kind, 'stopped')
+  await call('preferences', { desktopNotifications: false })
+  follow.status = 'done'
+  scan()
+  scan()
+  feed = await call('notifications/read', { through })
+  assert.equal(feed.unread, 3)
+  assert.equal(feed.items[0].kind, 'completed')
+  assert.equal(feed.items[0].message, 'confidential')
+  assert.equal(feed.items[1].card, 'myidhub~t_one')
+  assert.equal(sent.length, 3)
+  assert.equal((await call('notifications/read', { id: feed.items[0].id })).unread, 2)
+  await call('notifications/test', {}, 400)
+  await call('notifications/read', { through: 0 }, 400)
+  assert.equal((await call('notifications/read', { through: feed.items[0].id })).unread, 0)
+})
+
+test('Notification delivery handles confirmation, failures before assignment and unavailable desktop', async (t) => {
+  const { ws, call } = await fixture(t)
+  const conversation = randomUUID()
+  await call('conversations', { id: conversation, project: 'vivai-va' })
+  const scan = () => ws.notifications.scan(() => [])
+  ws.notifications.deliver = async () => {
+    throw Error('DBus unavailable')
+  }
+  scan()
+  const id = randomUUID()
+  await call('conversations/' + conversation + '/messages', { id, text: 'Fix the issue', mode: 'auto' })
+  scan()
+  let feed = await call('notifications')
+  assert.equal(feed.items[0].request, id)
+  assert.equal(feed.items[0].kind, 'confirm')
+  assert.match(feed.warning, /Desktop delivery unavailable/)
+  await call('notifications/test', { command: 'anything' }, 400)
+  ws.notifications.deliver = async () => {}
+  await call('notifications/test', {})
+  ws.sql("UPDATE requests SET error='No connection', stage='review-error' WHERE id=?", id)
+  scan()
+  feed = await call('notifications')
+  assert.equal(feed.items[0].kind, 'error')
+  assert.equal(feed.items[0].conversation, conversation)
+  assert.equal(feed.items[0].message, 'No connection')
+  assert.equal(feed.warning, undefined)
+  const c = {
+    id: 't_one',
+    workspace_path: '/fixture',
+    title: 'Example',
+    status: 'blocked',
+    created_at: Date.now() / 1000,
+  }
+  const read = (project) => (project === 'vivai-va' ? [c] : [])
+  ws.notifications.scan(read)
+  assert.equal((await call('notifications')).unread, 2)
+  ws.notifications.scan(read, Date.now() + 20000)
+  assert.equal((await call('notifications')).items[0].kind, 'blocked')
+  Object.assign(c, { status: 'ready', outcome: 'crashed', run: 2, failure: 'Worker error' })
+  ws.notifications.scan(read)
+  assert.equal((await call('notifications')).items[0].kind, 'error')
+  ws.notifications.scan((id) => {
+    if (id === 'vivai-va') throw Error('busy')
+    return []
+  })
+  assert.match((await call('notifications')).warning, /vivai-va/)
+  ws.notifications.scan(read)
+  assert.equal((await call('notifications')).unread, 4)
+})
+
+test('Real SQLite board metadata yields one project-bound alert with the PR and the blocker', async (t) => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const { ws, call } = await fixture(t)
+  const dir = join(home, '.hermes/kanban/boards/stackato-vivai-va')
+  mkdir(dir)
+  const db = new DatabaseSync(join(dir, 'kanban.db'))
+  t.after(() => db.close())
+  db.exec(`
+    CREATE TABLE tasks(id,title,assignee,status,workspace_path,created_at,completed_at,block_kind,last_failure_error,created_by);
+    CREATE TABLE task_runs(id INTEGER PRIMARY KEY,task_id,ended_at,outcome);
+    CREATE TABLE task_events(id INTEGER PRIMARY KEY,task_id,kind,created_at,payload);
+    INSERT INTO tasks VALUES('t_intake','Review','stackato-orchestrator','done','workspace',1,2,NULL,NULL,'stackato');
+    INSERT INTO tasks VALUES('t_work','Review','stackato-reviewer','running','workspace',2,NULL,NULL,NULL,'stackato');
+    INSERT INTO tasks VALUES('t_other','Other','other','running','workspace',2,NULL,NULL,NULL,'other');
+  `)
+  const conversation = randomUUID()
+  await call('conversations', { id: conversation, project: 'vivai-va' })
+  ws.sql(
+    "INSERT INTO requests VALUES(?,?,?,?,?,?,?,'assigned',1,0,?,NULL)",
+    randomUUID(),
+    conversation,
+    'review',
+    'review',
+    'auto',
+    1,
+    JSON.stringify({ target: { prId: 227 } }),
+    'vivai-va~t_intake',
+  )
+  const sent = []
+  ws.notifications.deliver = async (...a) => {
+    sent.push(a)
+  }
+  ws.notifications.scan()
+  db.exec(`
+    UPDATE tasks SET status='blocked', block_kind='needs_input' WHERE id='t_work';
+    INSERT INTO task_runs VALUES(1,'t_work',123,'blocked');
+    INSERT INTO task_events VALUES(1,'t_work','blocked',123,'{"reason":"Clarify the timezone."}');
+    INSERT INTO task_events VALUES(2,'t_work','heartbeat',124,'{}');
+  `)
+  ws.notifications.scan()
+  const feed = await call('notifications')
+  assert.deepEqual(sent, [['Input needed · PR #227', 'vivai-va']])
+  assert.equal(feed.items[0].at, 123000)
+  assert.equal(feed.items[0].message, 'Reviewer · Clarify the timezone.')
+  db.exec("UPDATE tasks SET status='done',completed_at=234 WHERE id='t_work'")
+  ws.notifications.scan()
+  assert.deepEqual(sent[1], ['Task completed · PR #227', 'vivai-va'])
+})

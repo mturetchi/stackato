@@ -184,13 +184,20 @@ try {
   await page.getByText('Stopped before submission').waitFor()
   assert.deepEqual(sent, ['Verifică logica.\nhttps://bitbucket.org/team/project/pull-requests/39'])
   await page.unrouteAll()
+  ws.notifications.deliver = async () => {}
+  ws.notifications.scan(() => [])
   await page.getByText('New request', { exact: true }).click()
   await input.fill('Repară eroarea de confirmare a alertelor și fă push după review.')
   await input.press('Enter')
   await page.getByText('Streaming fixture', { exact: false }).waitFor()
   await page.reload()
   await page.getByText('Finished preview').waitFor()
+  ws.notifications.scan(() => [])
+  await page.getByText('New request', { exact: true }).click()
+  await page.getByRole('button', { name: /^Notifications/ }).click()
+  await page.locator('.notification-item').getByText('Confirmation needed').click()
   const confirm = page.getByRole('button', { name: 'Confirm implementation' })
+  await confirm.waitFor()
   assert.equal(await confirm.isDisabled(), true)
   assert.equal(launches.length, 0)
   await page.getByText(/Allow push to origin/).click()
@@ -458,7 +465,7 @@ try {
   await review.getByText('Posted to Bitbucket').nth(1).waitFor()
   assert.deepEqual(posted, ['a'.repeat(64), 'b'.repeat(64)])
   await page.getByRole('button', { name: 'View assignment' }).click()
-  await page.getByText('Agent activity · 1 assignments').click()
+  await page.getByText('Agent activity · 1 assignment').click()
   await page
     .getByText(/Started ·/)
     .first()
@@ -468,6 +475,75 @@ try {
   console.log(
     'Review presentation, local timestamps, confirmation, cancellation, selection and persisted receipt passed.',
   )
+  const details = ws.run
+  ws.run = async (job, data) => {
+    const result = await details(job, data)
+    if (job !== 'details') return result
+    const base = { card: 't_browser', model: astra, effort: 'xhigh', provider: codex }
+    return {
+      ...result,
+      review: undefined,
+      comparison: undefined,
+      previousReview: undefined,
+      cards: [
+        {
+          ...result.cards[0],
+          role: 'developer',
+          status: 'running',
+          result: 'Missing edge case',
+          ended: undefined,
+        },
+      ],
+      models: [
+        {
+          ...base,
+          role: 'developer',
+          run: 1,
+          at: new Date(at - 20000).toISOString(),
+          ended: at - 14000,
+          duration: 6,
+          tokens: 4000,
+          outcome: 'review_requested',
+          summary: 'Submitted the fix at 540e5544.',
+        },
+        {
+          ...base,
+          role: 'reviewer',
+          run: 2,
+          at: new Date(at - 12000).toISOString(),
+          ended: at - 3000,
+          duration: 9,
+          tokens: 2000,
+          outcome: 'changes_requested',
+          summary:
+            'Missing edge case. F1: The handler cancels confirmed bookings. F2: The retry changes the time.',
+          reviewNotes: [{ id: 3, at: at - 4000, text: '**Reproduction** open a second session.' }],
+        },
+        { ...base, role: 'developer', run: 3, at: new Date(at - 2000).toISOString(), tokens: 500 },
+      ],
+    }
+  }
+  await page.reload()
+  const rail = page.locator('.activity')
+  await rail.locator('.rail-handoff').waitFor()
+  assert.equal(await rail.locator('.flowstep').count(), 3)
+  await rail.locator('.rail-handoff').click()
+  const steps = page.locator('.agent-step')
+  await steps.nth(2).getByText('Run 2').waitFor()
+  assert.equal(await steps.count(), 3)
+  await steps.first().getByText('4,000 tokens').waitFor()
+  assert.equal(
+    await steps
+      .last()
+      .getByText(/Missing edge case/)
+      .count(),
+    0,
+  )
+  await page.getByRole('button', { name: /Changes requested/ }).click()
+  await steps.nth(1).getByText('Reviewer comments · 1').click()
+  await steps.nth(1).getByText('Reproduction').waitFor()
+  await page.locator('.agent-timeline').screenshot({ path: '/tmp/stackato-rounds.png' })
+  console.log('Per-run roles, review handoffs, reasons and reviewer comments passed.')
   // A failed re-review must not borrow an older card, report or activity panel.
   const yesterday = Date.now() - 86400000
   const today = Date.now()

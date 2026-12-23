@@ -1,5 +1,6 @@
 import { ConversationHistory, ConversationRow, RemoveConversation } from './Conversations'
-import { RunActivity } from './RunActivity'
+import { AgentTimeline } from './RunActivity'
+import { Notifications } from './Notifications'
 import { PullRequests } from './PullRequests'
 import type { PullRequest } from '../../../packages/contracts/index'
 import { chatTurns } from './timeline'
@@ -297,6 +298,7 @@ function App({ prefs }: { prefs: any }) {
   const [fromStart, setFromStart] = useState(false)
   const [error, setError] = useState('')
   const [chosen, setChosen] = useState('')
+  const [jump, setJump] = useState('')
   const [mode, setMode] = useState('auto')
   const [draft, setDraft] = useState('')
   const [prOpen, setPrOpen] = useState(false)
@@ -406,6 +408,7 @@ function App({ prefs }: { prefs: any }) {
     if (window.innerWidth < 1120) setRight(false)
   }
   function select(p: string, c = '') {
+    setJump('')
     setProject(p)
     setConversation(c)
     setChosen('')
@@ -523,6 +526,11 @@ function App({ prefs }: { prefs: any }) {
       chat.current?.querySelector('.review-report')?.scrollIntoView({ block: 'start' })
   }, [key, page, detail?.review?.at, data?.requests.at(-1)?.card])
   useEffect(() => {
+    if (!jump || page !== 'chat' || !data?.requests.some((r) => r.id === jump)) return
+    document.getElementById('request-' + jump)?.scrollIntoView({ block: 'center' })
+    setJump('')
+  }, [jump, page, data])
+  useEffect(() => {
     function keys(e: KeyboardEvent) {
       if (!removing && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
@@ -594,7 +602,11 @@ function App({ prefs }: { prefs: any }) {
               {chatTurns(data).map(({ messages, request: r }, index) => {
                 const result = r?.card && r.card === key ? detail : undefined
                 return (
-                  <section className="chat-turn" key={r?.id ?? 'transcript-' + index}>
+                  <section
+                    className="chat-turn"
+                    id={r && 'request-' + r.id}
+                    key={r?.id ?? 'transcript-' + index}
+                  >
                     {messages.map((m, i) => (
                       <div key={i} className={'message ' + m.role}>
                         {m.role === 'assistant' && (
@@ -911,6 +923,30 @@ function App({ prefs }: { prefs: any }) {
                 )}
               </Button>
             )}
+            <Notifications
+              projects={list}
+              visit={(n) => {
+                const change = n.project !== project || (!!n.conversation && n.conversation !== conversation)
+                if (
+                  change &&
+                  request &&
+                  !window.confirm('Discard your current draft and open this notification?')
+                )
+                  return false
+                if (change) select(n.project, n.conversation)
+                if (n.card) {
+                  inspect(n.card)
+                  void client.invalidateQueries({ queryKey: ['detail', n.card] })
+                } else if (n.conversation) {
+                  go('chat')
+                  setFromStart(false)
+                  setJump(n.request || '')
+                  void client.invalidateQueries({ queryKey: ['thread', n.conversation] })
+                }
+                void client.invalidateQueries({ queryKey: ['cards', n.project] })
+                return true
+              }}
+            />
             <Tool icon={History} title="Conversation history" click={openHistory} />
             <Tool icon={PanelRight} title="Toggle agent activity" click={() => setRight(!right)} />
           </div>
@@ -945,24 +981,7 @@ function App({ prefs }: { prefs: any }) {
               <>
                 <div className="group">Current workflow</div>
                 <h3>{pretty(detail.workflow)}</h3>
-                {detail.cards.map((c) => (
-                  <button className="flowstep" key={c.id} onClick={() => inspect(c.id)}>
-                    <Glyph name={c.role} />
-                    <span>
-                      {roleName(c.role)}
-                      {c.model && (
-                        <small className="block text-muted text-[10px]">
-                          {detail.models?.findLast((m) => m.card === c.card && m.role === c.role)?.actual ||
-                            c.model}{' '}
-                          · {c.effort}
-                        </small>
-                      )}
-                      <RunActivity compact card={c} models={detail.models} />
-                      <Stamp label="Created" at={c.created} />
-                    </span>
-                    <Badge status={c.status} />
-                  </button>
-                ))}
+                <AgentTimeline detail={detail} inspect={inspect} />
                 <div className="group">Workspace</div>
                 <p className="branch break-all">
                   <GitBranch size={14} />
