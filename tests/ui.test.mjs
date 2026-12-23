@@ -691,6 +691,7 @@ test('Real SQLite board metadata yields one project-bound alert with the PR and 
     sent.push(a)
   }
   ws.notifications.scan()
+  assert.equal((await call('conversations'))[0].inProgress, true)
   db.exec(`
     UPDATE tasks SET status='blocked', block_kind='needs_input' WHERE id='t_work';
     INSERT INTO task_runs VALUES(1,'t_work',123,'blocked');
@@ -698,6 +699,7 @@ test('Real SQLite board metadata yields one project-bound alert with the PR and 
     INSERT INTO task_events VALUES(2,'t_work','heartbeat',124,'{}');
   `)
   ws.notifications.scan()
+  assert.equal((await call('conversations'))[0].inProgress, false)
   const feed = await call('notifications')
   assert.deepEqual(sent, [['Input needed · PR #227', 'vivai-va']])
   assert.equal(feed.items[0].at, 123000)
@@ -705,4 +707,71 @@ test('Real SQLite board metadata yields one project-bound alert with the PR and 
   db.exec("UPDATE tasks SET status='done',completed_at=234 WHERE id='t_work'")
   ws.notifications.scan()
   assert.deepEqual(sent[1], ['Task completed · PR #227', 'vivai-va'])
+  assert.equal((await call('conversations'))[0].inProgress, false)
+})
+
+test('Chat progress includes earlier assignments during follow-ups and stays scoped to the right project', async (t) => {
+  const { call, ws } = await fixture(t)
+  const id = randomUUID(),
+    other = randomUUID()
+  await call('conversations', { id, project: 'vivai-va' })
+  await call('conversations', { id: other, project: 'feed-monitor' })
+  const active = async () => (await call('conversations')).filter((c) => c.inProgress).map((c) => c.id)
+  const request = randomUUID()
+  ws.sql(
+    "INSERT INTO requests VALUES(?,?,?,?,?,?,?,'chat',0,1,NULL,NULL)",
+    request,
+    id,
+    'status',
+    'status',
+    'chat',
+    1,
+    '{}',
+  )
+  assert.deepEqual(await active(), [id])
+  for (const stage of [
+    'ready',
+    'launching',
+    'confirm',
+    'failed',
+    'setup',
+    'review-error',
+    'declined',
+    'chat',
+  ]) {
+    ws.sql('UPDATE requests SET active=0,stage=? WHERE id=?', stage, request)
+    assert.deepEqual(await active(), ['ready', 'launching'].includes(stage) ? [id] : [], stage)
+  }
+  for (const [conversation, project] of [
+    [id, 'vivai-va'],
+    [other, 'feed-monitor'],
+  ])
+    ws.sql(
+      "INSERT INTO requests VALUES(?,?,?,?,?,?,?,'assigned',1,0,?,NULL)",
+      randomUUID(),
+      conversation,
+      'task',
+      'task',
+      'auto',
+      0,
+      '{}',
+      project + '~t_root',
+    )
+  await call('preferences', { desktopNotifications: false })
+  const card = {
+    id: 't_root',
+    workspace_path: '/repo',
+    title: 'test',
+    role: 'stackato-orchestrator',
+    status: 'done',
+    created_at: 1,
+  }
+  for (const status of ['ready', 'running', 'review', 'blocked', 'done']) {
+    ws.notifications.scan((project) =>
+      project === 'vivai-va'
+        ? [card, { ...card, id: 't_agent', status }, { ...card, id: 't_report', status: 'todo' }]
+        : [],
+    )
+    assert.deepEqual(await active(), ['ready', 'running', 'review'].includes(status) ? [id] : [], status)
+  }
 })

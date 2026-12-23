@@ -32,7 +32,9 @@ Select the model and reasoning effort for an agent to pin its choices. Enable **
 
 Select a repository, then choose **New request**. Enter sends and Shift+Enter adds a line. Switching projects starts a fresh draft.
 
-**Project chats** lists all conversations for the selected project. Choose **All conversations** or press **Ctrl+K** to search saved titles, PR numbers and latest request previews, or filter by project. Selecting a chat opens its original project at the beginning of the transcript. Use **Latest** to jump to the latest reply and results, and **Messages** to return to the beginning.
+**Project chats** lists all conversations for the selected project. Choose **All conversations** or press **Ctrl+K** to search saved titles, PR numbers and latest request previews, or filter by project. Opening a chat shows the latest reply and results, including reports that load later. Scroll up to pause automatic scrolling or use **Messages** to read from the beginning. Scroll to the bottom or choose **Latest** to follow new updates again. Notifications can take you directly to a specific request.
+
+In **Project chats** and **All conversations**, a spinning icon marks chats where the Orchestrator is responding or a task is starting, running or awaiting review. The original icon returns when work finishes or pauses for your input. A follow-up message does not hide an earlier task that is still running.
 
 Each assignment appears with the message that requested it. A review started from **Review latest revision** can have its own dated entry without a chat message. **PR preparation failed** means the review did not start. Use **Retry** on that request after resolving the error. Earlier cards remain accessible through **View assignment**.
 

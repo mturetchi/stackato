@@ -190,8 +190,12 @@ try {
   await input.fill('Repară eroarea de confirmare a alertelor și fă push după review.')
   await input.press('Enter')
   await page.getByText('Streaming fixture', { exact: false }).waitFor()
+  const spinner = page.locator('.sidebar .chat-spinner')
+  await spinner.waitFor()
+  assert.equal(await spinner.evaluate((el) => getComputedStyle(el).animationName), 'spin')
   await page.reload()
   await page.getByText('Finished preview').waitFor()
+  await spinner.waitFor({ state: 'detached' })
   ws.notifications.scan(() => [])
   await page.getByText('New request', { exact: true }).click()
   await page.getByRole('button', { name: /^Notifications/ }).click()
@@ -255,16 +259,28 @@ try {
       Date.now() - 60000 * (i + 1),
     )
   }
+  const intake = { id: 't_browser', status: 'done', title: 'test', created_at: 1, workspace_path: '/test' }
+  const specialist = { ...intake, id: 't_specialist', status: 'running' }
+  const scan = () =>
+    ws.notifications.scan((project) => (project === 'feed-monitor' ? [intake, specialist] : []))
+  scan()
   await page.reload()
   const chatRows = page.locator('.sidebar .conversation-link')
   await chatRows.nth(6).waitFor()
   assert.equal(await chatRows.count(), 7)
+  await chatRows.first().locator('.chat-spinner').waitFor()
+  assert.equal(await spinner.count(), 1)
   await page.locator('.sidebar .remove-chat').first().click()
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
   assert.equal(await chatRows.count(), 7)
   await page.getByRole('button', { name: 'All conversations' }).click()
   const library = page.getByRole('dialog', { name: 'Conversation history' })
   assert.equal(await library.locator('.conversation-link').count(), 8)
+  await library.locator('.chat-spinner').waitFor()
+  specialist.status = 'blocked'
+  scan()
+  await library.locator('.chat-spinner').waitFor({ state: 'detached' })
+  assert.equal(await spinner.count(), 0)
   await library.getByLabel('Filter by project').selectOption('vivai-va')
   assert.equal(await library.locator('.conversation-link').count(), 1)
   await library.getByLabel('Filter by project').selectOption('')
@@ -282,11 +298,46 @@ try {
   await library.getByText('Conversation restored to its project.').waitFor()
   await library.getByRole('button', { name: 'All conversations' }).click()
   await library.screenshot({ path: '/tmp/stackato-history-fixture.png' })
+  const originalReply = history.at(-1).text
+  history.at(-1).text = 'A longer paragraph in this conversation.\n\n'.repeat(36) + originalReply
+  const transcript = page.locator('.transcript')
+  const expectLatest = () =>
+    page.waitForFunction(() => {
+      const el = document.querySelector('.transcript')
+      return (
+        el && el.scrollHeight > el.clientHeight + 150 && el.scrollHeight - el.clientHeight - el.scrollTop <= 2
+      )
+    })
   await library.locator('.conversation-link').first().click()
   await page.locator('.message.user').first().waitFor()
   assert.equal(await page.locator('.message').count(), 4)
-  await page.getByRole('button', { name: 'Latest', exact: true }).click()
+  await expectLatest()
   await page.getByRole('button', { name: 'Messages', exact: true }).click()
+  assert.equal(await transcript.evaluate((el) => el.scrollTop), 0)
+  await page.getByRole('button', { name: 'Latest', exact: true }).click()
+  await expectLatest()
+  await page.reload()
+  await expectLatest()
+  await transcript.evaluate((el) => {
+    el.scrollTop = 100
+  })
+  await page.getByRole('button', { name: 'Latest', exact: true }).waitFor()
+  await page.setViewportSize({ width: 1366, height: 650 })
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  )
+  assert.equal(await transcript.evaluate((el) => el.scrollTop), 100)
+  await chatRows.first().click()
+  await expectLatest()
+  await chatRows.nth(1).click()
+  await page.locator('.sidebar .conversation-row.selected').getByText('Saved conversation 0').waitFor()
+  await chatRows.first().click()
+  await expectLatest()
+  await page.setViewportSize({ width: 1366, height: 800 })
+  history.at(-1).text = originalReply
+  console.log(
+    'Opening from history, reloading, reading older messages and reopening from the sidebar passed.',
+  )
   await page.locator('.sidebar').screenshot({ path: '/tmp/stackato-chats-fixture.png' })
   assert.equal(launches.length, 1)
   console.log('History, filtering, removal, reload and transcript restoration passed.')
@@ -423,6 +474,8 @@ try {
   live = false
   await page.reload()
   const review = page.getByRole('region', { name: 'Review findings' })
+  await review.waitFor()
+  await expectLatest()
   await review.getByText('Changes required').waitFor()
   await page.getByRole('button', { name: 'Fix findings' }).click()
   assert.equal(await input.inputValue(), 'Please fix these review findings.')

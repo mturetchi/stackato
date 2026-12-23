@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { GitPullRequest, MessageSquare, RotateCcw, Trash2 } from 'lucide-react'
+import { GitPullRequest, LoaderCircle, MessageSquare, RotateCcw, Trash2 } from 'lucide-react'
 import { api, Button, Modal, Stamp, type Conversation, type Project } from './ui'
 
 const title = (c: Conversation) => (c.prId ? 'PR #' + c.prId + ' · ' + c.title : c.title)
@@ -31,7 +31,11 @@ export function ConversationRow({ item: c, current, select, remove, projectName,
   const preview = c.preview?.replace(/\s+/g, ' ').trim()
   const content = (
     <>
-      <Icon size={15} />
+      {c.inProgress ? (
+        <LoaderCircle size={15} className="chat-spinner" role="img" aria-label="In progress" />
+      ) : (
+        <Icon size={15} />
+      )}
       <span className="conversation-label">
         <span>{label}</span>
         {projectName ? (
@@ -58,7 +62,7 @@ export function ConversationRow({ item: c, current, select, remove, projectName,
       ) : (
         <button
           className="conversation-link"
-          title={label}
+          title={c.inProgress ? 'In progress · ' + label : label}
           aria-current={current === c.id ? 'page' : undefined}
           onClick={() => select(c.project, c.id)}
         >
@@ -107,6 +111,7 @@ export function ConversationHistory({
     queryKey: ['conversations', 'removed'],
     queryFn: () => api<Conversation[]>('conversations?removed=true'),
     enabled: removed,
+    refetchInterval: 4000,
   })
   const restore = useMutation({
     mutationFn: (id: string) => api('conversations/' + id + '/restore', {}),

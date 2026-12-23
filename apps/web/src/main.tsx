@@ -4,9 +4,10 @@ import { Notifications } from './Notifications'
 import { PullRequests } from './PullRequests'
 import type { PullRequest } from '../../../packages/contracts/index'
 import { chatTurns } from './timeline'
+import { useTranscript } from './useTranscript'
 import { ReviewReport } from './Review'
 import { createRoot } from 'react-dom/client'
-import { useState, useEffect, useRef, type ReactNode } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import Markdown from 'react-markdown'
 import {
@@ -295,7 +296,6 @@ function App({ prefs }: { prefs: any }) {
   const [history, setHistory] = useState(false)
   const [picker, setPicker] = useState(false)
   const [removing, setRemoving] = useState<Conversation | null>(null)
-  const [fromStart, setFromStart] = useState(false)
   const [error, setError] = useState('')
   const [chosen, setChosen] = useState('')
   const [jump, setJump] = useState('')
@@ -324,7 +324,6 @@ function App({ prefs }: { prefs: any }) {
   const preview = showPreview ? proposal.data : null
   const [sending, setSending] = useState(false)
   const input = useRef<HTMLTextAreaElement>(null)
-  const chat = useRef<HTMLDivElement>(null)
   const pending = useRef<{ id: string; conv: string; text: string; mode: string } | null>(null)
   const projects = useQuery({
     queryKey: ['projects'],
@@ -343,6 +342,7 @@ function App({ prefs }: { prefs: any }) {
     queryKey: ['conversations'],
     queryFn: () => api<Conversation[]>('conversations'),
     refetchOnWindowFocus: true,
+    refetchInterval: 4000,
   })
   const projectChats = (conversations.data || []).filter((c) => c.project === project)
   const cards = useQuery({
@@ -357,6 +357,7 @@ function App({ prefs }: { prefs: any }) {
     enabled: !!conversation,
   })
   const data = thread.data
+  const chat = useTranscript(conversation, page === 'chat', !!data)
   const active = data?.requests.some((r) => r.active)
   const latest = data?.requests.findLast((r) => r.stage !== 'chat' || r.error)
   const current = latest?.card
@@ -400,6 +401,7 @@ function App({ prefs }: { prefs: any }) {
     setLight(!light)
   }
   function go(to: Page) {
+    if (to === 'chat') chat.position(true)
     setPage(to)
     setError('')
     setPicker(false)
@@ -413,7 +415,6 @@ function App({ prefs }: { prefs: any }) {
     setConversation(c)
     setChosen('')
     setHistory(false)
-    setFromStart(!!c)
     go('chat')
     setDraft('')
     setPr(null)
@@ -427,7 +428,6 @@ function App({ prefs }: { prefs: any }) {
     setChosen('')
     setDraft('')
     setPr(null)
-    setFromStart(false)
     client.removeQueries({ queryKey: ['thread', id] })
   }
   function configure(name = 'orchestrator') {
@@ -441,7 +441,6 @@ function App({ prefs }: { prefs: any }) {
   function openReview(id: string) {
     if (conversation !== id) select(project, id)
     else go('chat')
-    setFromStart(false)
     for (const key of [['conversations'], ['thread', id], ['cards', project]])
       void client.invalidateQueries({ queryKey: key })
   }
@@ -470,7 +469,7 @@ function App({ prefs }: { prefs: any }) {
       pending.current?.text === text && pending.current.mode === mode
         ? pending.current
         : { id: crypto.randomUUID(), conv: conversation || crypto.randomUUID(), text, mode }
-    setFromStart(false)
+    chat.position(true)
     pending.current = req
     setSending(true)
     action(async () => {
@@ -506,7 +505,10 @@ function App({ prefs }: { prefs: any }) {
         client.setQueryData<Thread>(['thread', conversation], (d) =>
           d ? { ...d, stream: event.stream, tool: event.tool } : d,
         )
-      if (event.kind === 'refresh') void client.invalidateQueries({ queryKey: ['thread', conversation] })
+      if (event.kind === 'refresh') {
+        void client.invalidateQueries({ queryKey: ['thread', conversation] })
+        void client.invalidateQueries({ queryKey: ['conversations'] })
+      }
       if (['refresh', 'board'].includes(event.kind)) {
         void client.invalidateQueries({ queryKey: ['cards', project] })
         void client.invalidateQueries({ queryKey: ['detail'] })
@@ -514,21 +516,8 @@ function App({ prefs }: { prefs: any }) {
     }
     return () => events.close()
   }, [conversation, project])
-  const hasThread = !!data
-  useEffect(() => {
-    if (fromStart && chat.current) chat.current.scrollTop = 0
-  }, [fromStart, conversation, page, hasThread])
-  useEffect(() => {
-    if (!fromStart && chat.current) chat.current.scrollTop = chat.current.scrollHeight
-  }, [data?.stream, data?.messages.length, data?.requests.at(-1)?.stage, page, fromStart, conversation])
-  useEffect(() => {
-    if (!fromStart && page === 'chat' && detail?.review && data?.requests.at(-1)?.card === key)
-      chat.current?.querySelector('.review-report')?.scrollIntoView({ block: 'start' })
-  }, [key, page, detail?.review?.at, data?.requests.at(-1)?.card])
-  useEffect(() => {
-    if (!jump || page !== 'chat' || !data?.requests.some((r) => r.id === jump)) return
-    document.getElementById('request-' + jump)?.scrollIntoView({ block: 'center' })
-    setJump('')
+  useLayoutEffect(() => {
+    if (jump && chat.focusRequest(jump)) setJump('')
   }, [jump, page, data])
   useEffect(() => {
     function keys(e: KeyboardEvent) {
@@ -592,13 +581,13 @@ function App({ prefs }: { prefs: any }) {
       )
     return (
       <>
-        <div className="transcript" ref={chat}>
+        <div className="transcript" ref={chat.viewport}>
           {!conversation ? (
             <Welcome name={selected?.name || project} choose={choose} review={() => setPrOpen(true)} />
           ) : !data ? (
             <Empty>{thread.isPending ? 'Opening conversation…' : 'Conversation unavailable'}</Empty>
           ) : (
-            <div className="messages">
+            <div className="messages" ref={chat.messages}>
               {chatTurns(data).map(({ messages, request: r }, index) => {
                 const result = r?.card && r.card === key ? detail : undefined
                 return (
@@ -676,7 +665,7 @@ function App({ prefs }: { prefs: any }) {
                               disabled={!!active || sending || !!draft}
                               onClick={() => {
                                 setMode('auto')
-                                setFromStart(false)
+                                chat.position(true)
                                 choose('Please fix these review findings.')
                               }}
                             >
@@ -906,11 +895,15 @@ function App({ prefs }: { prefs: any }) {
                 variant="ghost"
                 size="sm"
                 className="chat-jump"
-                aria-label={fromStart ? 'Latest' : 'Messages'}
-                title={fromStart ? 'Go to latest reply and results' : 'Read conversation from the beginning'}
-                onClick={() => setFromStart(!fromStart)}
+                aria-label={chat.readingEarlier ? 'Latest' : 'Messages'}
+                title={
+                  chat.readingEarlier
+                    ? 'Go to latest reply and results'
+                    : 'Read conversation from the beginning'
+                }
+                onClick={() => chat.position(chat.readingEarlier)}
               >
-                {fromStart ? (
+                {chat.readingEarlier ? (
                   <>
                     <ArrowDown />
                     Latest
@@ -939,7 +932,6 @@ function App({ prefs }: { prefs: any }) {
                   void client.invalidateQueries({ queryKey: ['detail', n.card] })
                 } else if (n.conversation) {
                   go('chat')
-                  setFromStart(false)
                   setJump(n.request || '')
                   void client.invalidateQueries({ queryKey: ['thread', n.conversation] })
                 }
