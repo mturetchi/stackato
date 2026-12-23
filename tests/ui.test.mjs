@@ -472,3 +472,68 @@ test('Review latest revision uses the original PR conversation and deduplicates 
   assert.equal(launched[1].preview.target.prId, 40)
   assert.equal(launched[1].preview.write || launched[1].preview.push, false)
 })
+
+test('Fix these observations carries the prior review without granting edits or push', async (t) => {
+  const { ws, launched, call } = await fixture(t)
+  const conversation = randomUUID(),
+    other = randomUUID()
+  const project = 'vivai-va'
+  for (const id of [conversation, other]) await call('conversations', { id, project })
+  const target = { workspaceId: 'team', repoId: 'example', prId: 227 }
+  const previous = randomUUID(),
+    card = project + '~t_prior'
+  ws.sql(
+    "INSERT INTO requests VALUES(?,?,?,?,?,?,?,'assigned',1,0,?,NULL)",
+    previous,
+    conversation,
+    'Review',
+    'vivai-va: Review',
+    'task',
+    Date.now(),
+    JSON.stringify({ target }),
+    card,
+  )
+  const run = ws.run
+  ws.run = async (job, data) => {
+    if (job !== 'fixSource') return run(job, data)
+    assert.deepEqual(data, { id: project, entry: { id: previous, card }, target })
+    return {
+      binding: { entry: data.entry, target, head: 'a'.repeat(40), source: 'VA-413', count: 1 },
+      findings: [
+        {
+          title: 'Missing status',
+          location: 'flow.ts:6',
+          problem: 'State lost',
+          fix: 'Correct mapping and push',
+        },
+      ],
+    }
+  }
+  const input = { id: randomUUID(), text: 'now please fix these observations', mode: 'auto' }
+  const path = 'conversations/' + conversation
+  await call('conversations/' + other + '/messages', input, 400)
+  await call(path + '/messages', { ...input, text: 'Fix these findings for PR #228' }, 400)
+  await call(path + '/messages', { ...input, id: randomUUID(), mode: 'chat' })
+  assert.equal((await call(path)).requests.at(-1).stage, 'chat')
+  const declined = randomUUID()
+  await call(path + '/messages', { ...input, id: declined })
+  await call('tasks/' + declined + '/confirm', { allow: false, push: false })
+  await call(path + '/messages', input)
+  await call(path + '/messages', input)
+  const thread = await call(path)
+  const row = thread.requests.at(-1)
+  assert.equal(row.stage, 'confirm')
+  assert.equal(row.plan.fix.target.prId, 227)
+  assert.equal(row.plan.suggested, 'fix-bug')
+  assert.equal(row.plan.push, false)
+  assert.equal(thread.messages.at(-2).text, input.text)
+  assert.equal(row.wire, undefined)
+  assert.match(ws.one('SELECT wire FROM requests WHERE id=?', input.id).wire, /Missing status/)
+  assert.equal(launched.length, 0)
+  await call('tasks/' + input.id + '/confirm', { allow: true, push: true }, 400)
+  await call('tasks/' + input.id + '/confirm', { allow: true, push: false })
+  assert.equal(launched.length, 1)
+  assert.equal(launched[0].text, input.text)
+  assert.equal(launched[0].preview.fix.entry.id, previous)
+  assert.equal(launched[0].preview.push, false)
+})

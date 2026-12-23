@@ -103,6 +103,7 @@ function perform({id,root,actor,kind,name,args,rg}){
   else if(name==='context'){
     result={...context({...info,workspace:checkout(info)}),project:id,revision:info.head,action:info.workflow||info.action,
       comparison:info.comparison,previousReview:info.previousReview,untrustedPR:info.reviewContext,baseline:info.baseline,
+      reviewFix:info.remediation,
       stage:role==='orchestrator'?(info.report===card?'report':'intake'):'specialist',
       routing:role==='orchestrator'?info.intent:undefined,skills:selectSkills(info,role),
       mode:info.mode||'snapshot',branch:info.branch,autoPush:!!info.push,

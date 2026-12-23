@@ -54,3 +54,21 @@ test('examples, proposals, negations and push notifications do not authorize pub
     assert.equal(inspect(message).push,false,message)
   }
 })
+
+test('Direct requests for previous findings always need implementation consent',()=>{
+  const inspect=text=>intent('feed-monitor',projects['feed-monitor'],text)
+  for(const text of ['now please fix these observations','Please fix these review findings.',
+    'Acum te rog rezolvă observațiile','Address the review comments']){
+    const plan=inspect(text)
+    assert.equal(plan.reviewFix,true,text)
+    assert.equal(plan.suggested,'fix-bug',text)
+    assert.equal(plan.push,false)
+  }
+  for(const text of ['Fix a feedback loop','Implement a dashboard for observations','Fix the feedback widget']){
+    assert.equal(inspect(text).reviewFix,undefined,text)
+  }
+  for(const text of ['Do not fix these findings','Nu corecta observațiile','Could you fix these observations?',
+    'The user fixed your observations, please review again','Review the fix for these findings']){
+    assert.equal(inspect(text).write,false,text)
+  }
+})

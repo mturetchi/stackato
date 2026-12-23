@@ -1,5 +1,6 @@
-import { reportFor } from './reports.mjs'
-import { targetFor, requiresComparison, reviewUrl, ReviewError } from '../../scripts/review.mjs'
+import { commentStatus, reportFor, reviewHandoff } from './reports.mjs'
+import { createHash } from 'node:crypto'
+import { targetFor, requiresComparison, reviewUrl, reviewRemote, ReviewError } from '../../scripts/review.mjs'
 import { history } from './telemetry.mjs'
 import { join, dirname } from 'node:path'
 import { homedir } from 'node:os'
@@ -90,13 +91,79 @@ function priorReview(id, target, history) {
     if (!reviewer) continue
     const report = reportFor(info, refresh(info, false), group, boardFile(id))
     if (!report?.current) throw new ReviewError('The earlier review evidence could not be verified.')
-    return { info, report, card: reviewer.card }
+    return { info, report, card: reviewer.card, group }
   }
 }
+// An implementation must use the exact report the user saw, never an older
+// successful review selected by searching across conversations.
+export function fixSource({ id, entry, target }, verifyRemote = false) {
+  const prior = priorReview(id, target, [entry])
+  if (!prior || !prior.group.every((card) => card.status === 'done') || prior.group[0].root !== entry.card)
+    throw Error('Wait for this PR review to finish before requesting fixes.')
+  const { info, report, group } = prior
+  const repo = project(id).repo
+  const url = info.comparison.url
+  if (!targetFor(repo, url) || !report.findings.length)
+    throw Error('This review has no verified findings to fix.')
+  const { findings } = reviewHandoff(report)
+  const evidence = JSON.stringify(findings)
+  const binding = {
+    entry,
+    target,
+    head: info.head,
+    source: info.comparison.source,
+    count: findings.length,
+    digest: createHash('sha256').update(evidence).digest('hex'),
+  }
+  if (verifyRemote) {
+    const status = commentStatus({ ...info, cards: group, review: report }, { repo })
+    if (!status.current)
+      throw Error('PR revisions could not be confirmed. Review the latest revision before fixing findings.')
+  }
+  return { binding, findings }
+}
+
+export function fetchReviewedHead(repo, head, remote = reviewRemote(repo)) {
+  if (!/^[a-f0-9]{40}$/.test(head)) throw Error('Invalid reviewed commit.')
+  // The review snapshot has its own object database. Import only the verified
+  // commit without moving the user's branch, index, remote refs or FETCH_HEAD.
+  execFileSync(
+    'git',
+    [
+      '-c',
+      'core.hooksPath=/dev/null',
+      'fetch',
+      '--quiet',
+      '--no-tags',
+      '--no-recurse-submodules',
+      '--no-write-fetch-head',
+      '--refmap=',
+      remote,
+      head,
+    ],
+    {
+      cwd: repo,
+      timeout: 60000,
+      stdio: 'pipe',
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    },
+  )
+  if (git(repo, 'rev-parse', head + '^{commit}') !== head) throw Error('Reviewed commit unavailable.')
+}
+
 export function launch({ id, text, request, preview, history = [] }) {
+  const { fix, ...expected } = preview
   const routing = plan(id, text)
-  if (JSON.stringify(routing) !== JSON.stringify(preview))
+  if (JSON.stringify(routing) !== JSON.stringify(expected) || !!routing.reviewFix !== !!fix)
     throw Error('The revision or permissions changed. Send a fresh request.')
+  let remediation
+  if (fix) {
+    const { binding, findings } = fixSource({ id, entry: fix.entry, target: fix.target }, true)
+    if (JSON.stringify(binding) !== JSON.stringify(fix))
+      throw Error('The review changed after confirmation. Send a fresh request.')
+    fetchReviewedHead(project(id).repo, binding.head)
+    remediation = { ...binding, findings }
+  }
   const card = assign({
     id,
     action: 'task',
@@ -107,6 +174,7 @@ export function launch({ id, text, request, preview, history = [] }) {
     live: routing.write,
     options: { push: routing.push, nuget: true },
     uiRequest: request,
+    remediation,
     previous: routing.target ? priorReview(id, routing.target, history) : undefined,
   })
   try {

@@ -8,7 +8,19 @@ import { createFlow, resumeState } from '../../scripts/workflows.mjs'
 import { safeText } from '../../scripts/memory.mjs'
 import { attachPreviousReview } from './reports.mjs'
 
-export function assign({ id, action, request, routing, head, live, write, options, uiRequest, previous }) {
+export function assign({
+  id,
+  action,
+  request,
+  routing,
+  head,
+  live,
+  write,
+  options,
+  uiRequest,
+  previous,
+  remediation,
+}) {
   const { repo } = readRegistry()[id]
   if (git(repo, 'rev-parse', 'HEAD') !== head)
     throw Error('Project revision changed. Preview the request again.')
@@ -32,11 +44,11 @@ export function assign({ id, action, request, routing, head, live, write, option
   const input = target
     ? reviewSnapshot(id, repo, target, options)
     : live
-      ? repository(id, repo, head, options)
+      ? repository(id, repo, remediation?.head ?? head, options)
       : snapshot(id, repo, { ...options, write })
   // The local preview revision is only a launch guard. Intake must see the actual PR head.
-  const intent = target && routing ? { ...routing, head: input.head } : routing || undefined
-  const info = { ...input, action, request, cards: {}, intent, uiRequest }
+  const intent = (target || remediation) && routing ? { ...routing, head: input.head } : routing || undefined
+  const info = { ...input, action, request, cards: {}, intent, uiRequest, remediation }
   if (previous) info.previousReview = attachPreviousReview(info, previous)
   if (!uiRequest) console.log('Workspace:', checkout(info), info.branch || '')
   createFlow(info, options.hold)

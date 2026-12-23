@@ -187,9 +187,9 @@ db_path.parent.mkdir(exist_ok=True)
 with sqlite3.connect(db_path) as local:
     local.executescript('''
         CREATE TABLE conversations(id,session,project);
-        CREATE TABLE requests(id,conversation,wire,mode,stage,active,requested);
+        CREATE TABLE requests(id,conversation,wire,mode,stage,active,requested,plan DEFAULT '{}');
         INSERT INTO conversations VALUES('chat','gui','hermes-style');
-        INSERT INTO requests VALUES('request','chat','hermes-style: Fix this','auto','confirm',1,0);
+        INSERT INTO requests VALUES('request','chat','hermes-style: Fix this','auto','confirm',1,0,'{}');
     ''')
     for sid in ("gui","unknown"):
         invoke_hook('pre_llm_call',session_id=sid,turn_id='turn1',platform='desktop',user_message='hermes-style: Fix this')
@@ -199,6 +199,15 @@ with sqlite3.connect(db_path) as local:
     assert local.execute('select stage,requested from requests').fetchone()==('confirm',1)
     invoke_hook('pre_llm_call',session_id='gui',turn_id='turn2',platform='desktop',user_message='other: Fix this')
     assert 'error' in call('start',session='gui',turn='turn2')
+    wire = "hermes-style: now please fix these observations. Evidence: read only? push"
+    plan = dict(suggested="fix-bug", allowed=["fix-bug"], write=True, push=False,
+                fix=dict(target=dict(prId=227),head="a"*40,count=8))
+    local.execute("UPDATE requests SET wire=?,plan=?", (wire,json.dumps(plan)))
+    local.commit()
+    invoke_hook('pre_llm_call',session_id='gui',turn_id='turn3',platform='desktop',user_message=wire)
+    preview=call('preview',session='gui',turn='turn3')
+    assert preview['write'] and not preview['push'] and preview['findings']==8,preview
+    assert preview['status']=='confirm' and preview['pr']==227
 local.close()
 db_path.unlink()
 print(out['card'])

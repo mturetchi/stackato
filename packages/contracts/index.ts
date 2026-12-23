@@ -240,6 +240,7 @@ export type RequestRow = {
   requested: number
   plan: {
     chatModel?: ModelSettings & { reason: string }
+    fix?: { head: string; source: string; count: number; target: { prId: number } }
     target?: { prId: number }
     suggested: string
     write: boolean

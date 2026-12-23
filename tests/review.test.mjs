@@ -533,3 +533,31 @@ test('File comments stay on the changed file and missing paths, binary or invali
   postFinding(detail, file.id, deps)
   assert.deepEqual(sent[0][2], { path: 'file' })
 })
+
+test('A reviewed commit can seed a new worktree without moving the registered branch', async (t) => {
+  const { fetchReviewedHead } = await import('../packages/core/workspace.mjs')
+  const { repository } = await import('../scripts/repository.mjs')
+  const { repo, head } = fixture(t)
+  const local = mkdtempSync(join(tmpdir(), 'review-import-'))
+  t.after(() => rmSync(local, { recursive: true, force: true }))
+  git(local, 'init', '-q', '-b', 'main')
+  git(
+    local,
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@example.invalid',
+    'commit',
+    '--allow-empty',
+    '-qm',
+    'initial',
+  )
+  const original = git(local, 'rev-parse', 'HEAD')
+  fetchReviewedHead(local, head, repo)
+  const info = repository('example', local, head, {}, join(local, 'temp'))
+  assert.equal(git(info.checkout, 'rev-parse', 'HEAD'), head)
+  assert.equal(git(local, 'rev-parse', 'HEAD'), original)
+  assert.equal(git(local, 'branch', '--show-current'), 'main')
+  assert.equal(existsSync(join(local, '.git/FETCH_HEAD')), false)
+  assert.throws(() => fetchReviewedHead(local, 'bad', repo))
+})
