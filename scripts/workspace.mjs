@@ -5,7 +5,7 @@ import { git } from './core.mjs'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
-export function sandbox(root, writable, command, cache, rg, live) {
+export function sandbox(root, writable, command, cache, rg, live, timeout = 120000) {
   const args = [
     '--unshare-all', '--die-with-parent', '--new-session', '--clearenv',
     '--ro-bind', '/usr', '/usr', '--symlink', 'usr/bin', '/bin',
@@ -35,7 +35,7 @@ export function sandbox(root, writable, command, cache, rg, live) {
     if (existsSync('/etc/' + name)) args.push('--ro-bind', '/etc/' + name, '/etc/' + name)
   }
   args.push('/bin/bash', '--noprofile', '--norc', '-c', 'exec </dev/null\n'+command)
-  const out = spawnSync('/usr/bin/bwrap', args, { encoding: 'utf8', timeout: 120000, maxBuffer: 2 ** 20,
+  const out = spawnSync('/usr/bin/bwrap', args, { encoding: 'utf8', timeout, maxBuffer: 2 ** 20,
     input: 'worker:x:'+process.getuid()+':'+process.getgid()+':Worker:/tmp/home:/bin/bash\n',
     env: { PATH: '/usr/bin:/bin' }, killSignal: 'SIGKILL' })
   return { status: out.status, error: out.error?.message, output: (out.stdout + out.stderr).slice(-18000) }

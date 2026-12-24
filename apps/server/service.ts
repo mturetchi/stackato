@@ -70,6 +70,7 @@ export class Workspace {
       CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY,conversation TEXT REFERENCES conversations(id),text TEXT,wire TEXT,mode TEXT,at INTEGER,plan TEXT,stage TEXT,requested INTEGER,active INTEGER,card TEXT,error TEXT);
       CREATE UNIQUE INDEX IF NOT EXISTS one_active ON requests(conversation) WHERE active=1;
       CREATE INDEX IF NOT EXISTS conversation_requests ON requests(conversation,at);
+      CREATE TABLE IF NOT EXISTS admissions(request TEXT PRIMARY KEY, admission TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS preferences(key TEXT PRIMARY KEY,value TEXT);
       CREATE TABLE IF NOT EXISTS tests(role TEXT PRIMARY KEY,model TEXT,effort TEXT,verified INTEGER);
       CREATE TABLE IF NOT EXISTS logins(digest TEXT PRIMARY KEY,expires INTEGER);`)
@@ -532,13 +533,15 @@ export class Workspace {
     const { text, preview } = this.prepare(c.project, input.text, id, input.mode)
     const leader = staff.find((a) => a.role === 'orchestrator')
     if (!leader?.ready)
-      throw Error('BMad · ' + (leader?.installationIssue || 'Check the Hermes profile in Settings.'))
+      throw Error(
+        'The BMad Agent · ' + (leader?.installationIssue || 'Check the Hermes profile in Settings.'),
+      )
     if (!leader.auth) {
       if (leader.status === 'rate-limited')
         throw Error('OpenAI quota exhausted. Retry after the limit resets.')
       if (leader.status === 'unauthenticated')
         throw Error('Sign in to OpenAI Codex in Settings to send messages.')
-      throw Error('Cannot verify BMad model access. Check the connection and retry.')
+      throw Error('Cannot verify model access for The BMad Agent. Check the connection and retry.')
     }
     const request =
       input.mode !== 'chat' &&
@@ -619,6 +622,53 @@ export class Workspace {
     void this.reply(input.id)
     return { id: input.id }
   }
+  private stopping = new Map<string, Promise<void>>()
+  private finishStop(key: string) {
+    this.sql(
+      "UPDATE requests SET active=0,stage='stopped',requested=0,error=NULL WHERE id=? AND stage='stopping'",
+      key,
+    )
+    this.sql('DELETE FROM admissions WHERE request=?', key)
+  }
+  private async cancelAdmission(c: Row, key: string) {
+    const pending = this.stopping.get(key)
+    if (pending) return pending
+    const admission = this.one('SELECT admission FROM admissions WHERE request=?', key)?.admission
+    if (!admission) return // reply() handles a stop that arrives before the admission receipt.
+    const cancel = this.gateway({ action: 'stop', session: c.session, admission })
+      .then((result) => {
+        if (!result.stopped) throw Error('Unconfirmed stop')
+        this.finishStop(key)
+      })
+      .catch(() => {
+        this.sql(
+          "UPDATE requests SET error=? WHERE id=? AND stage='stopping'",
+          'Hermes has not confirmed the stop. Retry Stop. Scheduling is disabled.',
+          key,
+        )
+      })
+      .finally(() => {
+        this.stopping.delete(key)
+        this.notify(c.id)
+      })
+    this.stopping.set(key, cancel)
+    return cancel
+  }
+  async stopReply(id: string, key: string) {
+    const c = this.conversation(id)
+    const r = this.one('SELECT * FROM requests WHERE id=? AND conversation=?', key, id)
+    if (!r || r.card) throw Error('Unknown chat turn.')
+    if (r.stage === 'stopped') return { stopped: true }
+    if (!r.active && r.stage !== 'ready') throw Error('The turn has ended. Check the task for live activity.')
+    // Close the launch gate before the asynchronous Hermes RPC, even if a
+    // completion or a late tool request races the operator.
+    this.sql("UPDATE requests SET stage='stopping',requested=0,error=NULL WHERE id=?", key)
+    this.notify(id)
+    if (r.active) await this.cancelAdmission(c, key)
+    else this.finishStop(key)
+    this.notify(id)
+    return { stopped: this.one('SELECT stage FROM requests WHERE id=?', key)?.stage === 'stopped' }
+  }
   async reply(key: string) {
     const r = this.one('SELECT * FROM requests WHERE id=?', key)!
     const c = this.conversation(r.conversation, true)
@@ -638,11 +688,22 @@ export class Workspace {
         (event) => {
           if (event.kind === 'delta') live.stream += event.text
           if (event.kind === 'activity') live.tool = event.tool
-          if (event.kind === 'accepted') this.notify(c.id)
+          if (event.kind === 'accepted') {
+            if (event.admission) {
+              this.sql('INSERT OR REPLACE INTO admissions VALUES(?,?)', key, event.admission)
+              if (this.one("SELECT id FROM requests WHERE id=? AND stage='stopping'", key))
+                void this.cancelAdmission(c, key)
+            }
+            this.notify(c.id)
+          }
           if (event.kind === 'delta' || event.kind === 'activity')
             this.events.emit(c.id, { kind: 'stream', ...live })
         },
       )
+      if (this.one("SELECT id FROM requests WHERE id=? AND stage IN ('stopping','stopped')", key)) {
+        this.finishStop(key)
+        return
+      }
       if (result.outcome !== 'completed')
         throw Error('Hermes could not complete this message. Check the session and model.')
       this.sql(
@@ -651,6 +712,17 @@ export class Workspace {
       )
       await this.schedule(key)
     } catch (e: any) {
+      if (this.one("SELECT id FROM requests WHERE id=? AND stage IN ('stopping','stopped')", key)) {
+        if (this.one('SELECT request FROM admissions WHERE request=?', key))
+          await this.cancelAdmission(c, key)
+        else
+          this.sql(
+            "UPDATE requests SET active=0,stage='failed',error=? WHERE id=? AND stage='stopping'",
+            'Lost the connection before Hermes confirmed the stop. No assignment will start.',
+            key,
+          )
+        return
+      }
       this.nextProbe = 0
       const status = (await this.provider()).status
       const error =
@@ -659,7 +731,12 @@ export class Workspace {
           : e.message
       this.sql("UPDATE requests SET active=0,error=?,stage='failed' WHERE id=? AND active=1", error, key)
     } finally {
-      this.live.delete(c.id)
+      if (this.live.get(c.id) === live) this.live.delete(c.id)
+      this.sql(
+        "DELETE FROM admissions WHERE request=? AND NOT EXISTS(SELECT 1 FROM requests WHERE id=? AND stage='stopping')",
+        key,
+        key,
+      )
       this.notify(c.id)
     }
   }
@@ -854,7 +931,16 @@ export class Workspace {
     this.sql(
       "UPDATE requests SET stage='failed',error='Interrupted during launch. Check Tasks before starting again.' WHERE stage='launching'",
     )
-    for (const r of this.all("SELECT id,active FROM requests WHERE active=1 OR stage='ready'")) {
+    // Never resubmit a turn the user stopped. Retry cancellation only by its saved admission.
+    this.sql(
+      "UPDATE requests SET active=0,stage='failed',error=? WHERE stage='stopping' AND id NOT IN (SELECT request FROM admissions)",
+      'Interrupted before Hermes confirmed the stop. No assignment will start.',
+    )
+    for (const r of this.all("SELECT id,conversation FROM requests WHERE stage='stopping'"))
+      void this.cancelAdmission(this.conversation(r.conversation, true), r.id)
+    for (const r of this.all(
+      "SELECT id,active FROM requests WHERE (active=1 AND stage!='stopping') OR stage='ready'",
+    )) {
       if (r.active) void this.reply(r.id)
       else void this.schedule(r.id)
     }

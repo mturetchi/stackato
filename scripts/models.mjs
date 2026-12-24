@@ -119,7 +119,7 @@ export function modelFor(info, role, escalation = '') {
 export function runKanbanAdapter(script, payload) {
   const env = { ...process.env }
   for (const k of Object.keys(env)) if (/^HERMES_(KANBAN_|PROFILE|HOME)/.test(k)) delete env[k]
-  const opts = { env, cwd: home, encoding: 'utf8', timeout: 30000 }
+  const opts = { env, cwd: home, encoding: 'utf8', timeout: script === 'kanban-stop.py' ? 180000 : 30000 }
   const [python, ...args] = JSON.parse(execFileSync('hermes', ['--print-runtime-command'], opts))
   const bootstrap = args.pop()
   if (!bootstrap.includes('runpy.run_module(')) throw Error('Unsupported Hermes runtime.')

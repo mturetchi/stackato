@@ -80,13 +80,14 @@ export function verify(info,name,actor){
   const spec=selectedSuites(info.id,info)[name]
   const command=recordedCommand(spec,info)
   const {fingerprint}=inspectCandidate(info)
-  const {status,output,error}=sandbox(checkout(info),false,commandFor(spec,info),info.nuget,undefined,info.checkout)
+  const {status,output,error}=sandbox(checkout(info),false,commandFor(spec,info),info.nuget,undefined,info.checkout,spec.timeoutMs)
   let selected=null,failed=null,complete=true
   if(spec.dotnet){
     const counters=output.match(/<Counters [^>]+>/g)?.at(-1)||''
     const count=key=>Number(counters.match(new RegExp('\\b'+key+'="(\\d+)"'))?.[1])
     selected=count('total')||0
-    failed=count('failed')
+    failed=counters?count('failed'):null
+    if(error&&!counters) selected=null
     complete=selected===count('passed')&&failed===0&&(!spec.expected||selected===spec.expected)
   }else if(spec.unittest){
     selected=Number(output.match(/Ran (\d+) tests? in /)?.[1]||0)
@@ -95,6 +96,9 @@ export function verify(info,name,actor){
   const stable=inspectCandidate(info).fingerprint===fingerprint
   const outcome=!stable?'stale':status!==0?'failed':selected===0||!complete?'unverified':'passed'
   const receipt={name,command,selected,failed,filter:spec.filter||null,fingerprint,status,outcome,...actor,at:new Date().toISOString()}
+  if(error?.includes('ETIMEDOUT')) receipt.diagnostic='Check timed out after '+(spec.timeoutMs??120000)/1000+' seconds. No complete result is available.'
+  else if(spec.dotnet&&status!==0&&selected===0&&/\bNU110[12]\b/.test(output))
+    receipt.diagnostic='Offline restore failed. The local NuGet cache lacks a required package or version. Tests did not start.'
   return {receipt,output:error||output.slice(-2400)}
 }
 export function gate(info,state,actor){

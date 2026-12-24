@@ -4,7 +4,8 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, symlinkSync, existsSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { git } from '../scripts/core.mjs'
+import { git, json, save } from '../scripts/core.mjs'
+import { file, initialize } from '../scripts/workflows.mjs'
 import { intent } from '../scripts/routing.mjs'
 import {
   openPullRequests,
@@ -114,6 +115,7 @@ import {
   validateReassessment,
   validateCoverage,
   buildReport,
+  preliminaryFindings,
   commentStatus,
   postFinding,
 } from '../packages/core/reports.mjs'
@@ -648,4 +650,108 @@ test('Tracked .env additions survive ignore rules and review access does not ext
   git(repo, 'add', '-f', '.env')
   git(repo, 'commit', '-qm', 'symlink')
   assert.throws(() => exportSnapshot('vivai-chat', repo, { base }, join(repo, 'copies')), /regular tracked/)
+})
+
+test('blocked review notes are display-only and bound to the exact PR comparison', () => {
+  const info = { head: 'head', baseline: 'base', comparison: { prId: 5276, sha256: 'comparison' } }
+  const state = { fingerprint: 'snapshot' }
+  const data = {
+    revision: 'head',
+    base: 'base',
+    pr: 5276,
+    comparison_sha256: 'comparison',
+    fingerprint: 'snapshot',
+    findings: [
+      {
+        severity: 'high',
+        title: 'Broken binding',
+        location: 'ui.ts:1',
+        finding: 'Missing field',
+        suggestion: 'Add field',
+      },
+    ],
+  }
+  const card = {
+    role: 'reviewer',
+    status: 'blocked',
+    comment: 'Handoff\n```json\n' + JSON.stringify(data) + '\n```',
+  }
+  const [note] = preliminaryFindings(info, state, card)
+  assert.equal(note.problem, 'Missing field')
+  assert.equal(note.fix, 'Add field')
+  assert.equal(note.eligible, undefined)
+  assert.equal(buildReport(info, state, card), undefined)
+  for (const patch of [
+    { write: true },
+    { head: 'other' },
+    { baseline: 'other' },
+    { comparison: { ...info.comparison, prId: 2 } },
+    { comparison: { ...info.comparison, sha256: 'other' } },
+  ])
+    assert.equal(preliminaryFindings({ ...info, ...patch }, state, card), undefined)
+  assert.equal(preliminaryFindings(info, { fingerprint: 'new' }, card), undefined)
+  for (const patch of [
+    { role: 'developer' },
+    { status: 'done' },
+    { stopped: true },
+    { comment: '```json\ninvalid\n```' },
+  ])
+    assert.equal(preliminaryFindings(info, state, { ...card, ...patch }), undefined)
+})
+
+test('a failed PR check permits a confirmed defect report but cannot grant approval', (t) => {
+  const info = fixture(t).snapshot({}, 'vivai-chat')
+  info.cards = { t_example: 'reviewer' }
+  save(file(info, 'task.json'), info)
+  initialize(info)
+  const actor = { card: 't_example', role: 'reviewer', run: 7 }
+  const path = file(info, 'state.json')
+  const state = json(path)
+  state.results.discussion = {
+    ...actor,
+    outcome: 'failed',
+    status: 1,
+    selected: 0,
+    fingerprint: state.fingerprint,
+  }
+  save(path, state)
+  const finding = {
+    title: 'Broken consumer',
+    severity: 'high',
+    location: 'file:1',
+    finding: 'The value changed.',
+    suggestion: 'Update its consumer.',
+  }
+  const before = (verdict, findings) => {
+    const metadata = {
+      verdict,
+      findings,
+      revision: info.head,
+      base: info.baseline,
+      comparison_sha256: info.comparison.sha256,
+      fingerprint: state.fingerprint,
+      business: 'Expected value',
+      documentation: 'Checked',
+      implementation: 'Changed value',
+      consumers: 'Still requires old value',
+      limitations: ['Offline restore failed. No tests ran.'],
+    }
+    return execFileSync(process.execPath, ['scripts/worker.mjs'], {
+      input: JSON.stringify({
+        id: info.id,
+        root: info.workspace,
+        actor,
+        kind: 'before',
+        name: 'kanban_complete',
+        args: { metadata },
+      }),
+      stdio: 'pipe',
+      encoding: 'utf8',
+    })
+  }
+  assert.throws(() => before('approve', []), /unsuccessful check/)
+  assert.throws(() => before('changes-required', []), /at least one finding/)
+  assert.deepEqual(JSON.parse(before('changes-required', [finding])), { ok: true })
+  assert.equal(json(path).pending, undefined)
+  assert.equal(json(path).approval, undefined)
 })

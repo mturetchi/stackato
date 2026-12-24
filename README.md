@@ -1,6 +1,6 @@
 # Stackato · BMAD on Hermes
 
-Talk to the [BMad advisor](docs/BMAD.md) in English or Romanian. Name one project and describe the outcome. Hermes runs the agents, maintains the board and schedules handoffs. Stackato binds work to that project and checks the evidence before delivery. [Release notes](docs/RELEASES.md) cover the upgrade and validation.
+Talk to [The BMad Agent](docs/BMAD.md) in English or Romanian. Name one project and describe the outcome. Hermes runs the agents, maintains the board and schedules handoffs. Stackato binds work to that project and checks the evidence before delivery. [Release notes](docs/RELEASES.md) cover the upgrade and validation.
 
 New Vivai VA worktree implementations use the [engineering quality pilot](docs/QUALITY.md). Follow each acceptance criterion, QA result and review decision in **Changes & review**.
 
@@ -10,7 +10,7 @@ Open **Stackato** from the Linux desktop or application menu. Choose **Set up ag
 
 ### Terminal entry points
 
-After [installation and sign-in](#installation-and-additional-repositories), open the Orchestrator from any directory.
+After [installation and sign-in](#installation-and-additional-repositories), open The BMad Agent from any directory.
 
 ```bash
 hermes -p bmad
@@ -18,7 +18,7 @@ hermes -p bmad
 
 Try “Investigate delayed alerts in FXFeedMonitor and report the business rule and the relevant tests.” For an implementation, explicitly ask for a fix or feature. The local chat tool `stackato_orchestrate` lists projects, previews the request, starts work without an existing card and reads assignment status. It uses the current Hermes user turn. Name the project again when requesting status and include the card ID. The tool accepts project IDs and unambiguous repository folder names.
 
-The CLI reaches the same Orchestrator through an intake card. Start with a preview.
+The CLI reaches the same agent through an intake card. Start with a preview.
 
 ```bash
 stackato doctor

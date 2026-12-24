@@ -21,6 +21,7 @@ const model = createServer(async (req, res) => {
     return
   }
   const request = JSON.parse(input)
+  if (input.includes('SYNTHETIC_STOP_TEST')) await wait(3000)
   if (request.tools) tools = request.tools.map((t) => t.function?.name)
   const reply =
     request.messages?.find((m) => m.role === 'tool') ||
@@ -163,6 +164,30 @@ try {
     ws.sql('DELETE FROM conversations WHERE id=?', id)
     ws.db.close()
   }
+  const stopSession = await fixtureSession('orchestrator')
+  const admitted = Promise.withResolvers()
+  const pending = bridge(
+    {
+      action: 'submit',
+      session: stopSession,
+      input: crypto.randomUUID(),
+      text: 'SYNTHETIC_STOP_TEST',
+    },
+    'orchestrator',
+    (event) => {
+      if (event.kind === 'accepted') admitted.resolve(event.admission)
+    },
+  )
+  const admission = await Promise.race([
+    admitted.promise,
+    pending.then(() => {
+      throw Error('No admission')
+    }),
+  ])
+  const cancelled = await bridge({ action: 'stop', session: stopSession, admission })
+  assert.equal(cancelled.stopped, true)
+  assert.notEqual((await pending).outcome, 'completed')
+  console.log('Native gateway cancelled a specific synthetic admission.')
   for (const role of roles) {
     seen = null
     probeRole = role

@@ -4,7 +4,6 @@ import {stages} from './quality-policy.mjs'
 import {startQuality} from './quality.mjs'
 import {basename,dirname,join} from 'node:path'
 import {appendFileSync,existsSync} from 'node:fs'
-import {agentSkills} from './agents.mjs'
 import {source,kanban,board,json,save,readRegistry} from './core.mjs'
 import {pushApproved} from './repository.mjs'
 import {inspectCandidate,required,gate} from './verification.mjs'
@@ -12,7 +11,8 @@ import {inspectCandidate,required,gate} from './verification.mjs'
 export const flows=json(join(source,'workflows/routes.json'))
 export const automaticCorrections=2
 export function selectSkills(info,role){
-  return agentSkills(role)
+  // Only auto-load the assignment entry point. Amelia's REVIEW skill is on demand.
+  return [profileFor(role)]
 }
 export const file=(info,name)=>join(dirname(info.workspace),name)
 export function event(info,type,details={}){

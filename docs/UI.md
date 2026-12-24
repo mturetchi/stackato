@@ -6,6 +6,14 @@ Launch **Stackato** from the Linux application menu or desktop. It opens a local
 
 For new Vivai VA worktree implementations, open **Changes & review** to see the **Acceptance contract**, changes since the last review and evidence for each finding. Open **Agents** for **Engineering quality** and per-role usage. The [pilot guide](QUALITY.md) explains the handoffs, limits and metrics.
 
+## Stop a session
+
+While the assistant is replying, choose **Stop** beside the composer to cancel that turn. Its request cannot schedule new work. You can continue in the same conversation. If the task has already been handed off, use the assignment control instead.
+
+In **Agent activity**, the chat request or **Changes & review**, choose **Stop** beside the active role, then confirm **Stop assignment**. The control applies only to the displayed run or queued card. A new run or handoff requires a fresh selection. A workspace command already running may finish before the stop takes effect. Local files, commits, checkpoints and completed external actions remain in place.
+
+A stopped card keeps dependent steps on hold. Open **Changes & review** and choose **Resume assignment** to continue. Existing implementation and delivery permissions still apply and are shown for confirmation before resuming write access.
+
 ## Task notifications
 
 Open the bell in the header to see alerts from all projects. Select a notification to open the assignment or the exact request in its conversation. **Unread** filters the list. **Mark all as read** clears the badge. Stackato keeps the latest 100 notifications in its local SQLite database.
@@ -65,6 +73,10 @@ For **Fix findings**, the Orchestrator sends the verified findings directly to D
 Try “Investigate why alerts arrive late and report the relevant business rules.” For a change, try “Verifică de ce alertele întârzie, implementează fixul și fă push după review.” Check the proposed permissions before confirming. You can authorize a push at confirmation or decide after review. If the preview is wrong, decline and rephrase.
 
 Read-only tasks use snapshots of committed work. The desktop workflow makes the local NuGet package cache available read-only for registered checks. Ordinary implementation tasks create a Git worktree at the previewed revision. **Fix findings** uses the reviewed PR source branch instead. A changed starting revision requires a fresh request.
+
+For a blocked read-only PR, **Preliminary findings** shows structured reviewer notes matching the exact revision, comparison and snapshot. These notes cannot authorize posting, fixes or approval. After resolving a verification problem, **Resume review on this snapshot** reuses the same card and requests fresh checks. This consumes model tokens and does not fetch a newer PR revision.
+
+The Vivai Chat discussion suite has a five-minute limit. A missing offline package prevents tests from starting. A timeout leaves the test count unknown unless the runner returned counters. Reviewers can report confirmed defects as **Changes required** with verification gaps. Approval still requires successful checks on the reviewed revision.
 
 **Developer has full host access.** Confirming implementation allows repository edits, dependency installation and commits. The Developer shell can reach other files, the network and local credentials. Application-level restrictions cannot contain an unrestricted host process. Use trusted projects. Automated delivery requires a separate push checkbox, successful mandatory checks and independent approval for the exact candidate. Production deployment and automatic merge have no UI action.
 

@@ -2,16 +2,18 @@
 
 Stackato installs [BMAD Method](https://github.com/bmad-code-org/BMAD-METHOD) and [Test Architect](https://github.com/bmad-code-org/bmad-method-test-architecture-enterprise) using the [official installer](https://github.com/bmad-code-org/bmad-installer). The installer targets Hermes Agent. The [module lock](../bmad/skills-lock.json) records the exact tags, source commits and hashes. Hermes runs one isolated host for each entry in [hosts.json](../bmad/hosts.json).
 
-| Host | Agent | Responsibility |
+| Host | Agent or skill | Responsibility |
 |---|---|---|
-| `bmad` | BMad | Chat, intake and final report |
+| `bmad` | The BMad Agent | Chat, intake and final report |
 | `bmad-agent-pm` | John | Product planning |
 | `bmad-agent-analyst` | Mary | Requirements and rules |
 | `bmad-agent-architect` | Winston | Architecture, investigation and infrastructure diagnosis |
 | `bmad-agent-ux-designer` | Sally | UX |
-| `bmad-agent-dev` | Amelia | Implementation and corrections |
+| `bmad-agent-dev` | Amelia | Implementation, corrections and on-demand review |
 | `bmad-tea` | Murat | Independent test design and verification |
-| `bmad-code-review` | BMAD Code Review | Independent verdict and findings |
+| `bmad-code-review` | Code Review (skill) | Independent verdict and findings |
+
+The team has seven members and eight Hermes profiles. The activity panel groups the independent review profile under Amelia and labels its read-only work. In Settings, select Amelia and switch between Development and Code Review to configure each model separately. The task timeline and verification evidence keep the actual review role.
 
 ## Responsibility boundaries
 
@@ -19,7 +21,7 @@ New UI sessions preload the selected skill using the Hermes session protocol. On
 
 The installer resolves personas and renders Amelia and Code Review in a disposable setup directory with BMAD's own scripts. Each assignment uses one checkout. Setup never runs a helper from a pull request. Stackato packages the eight selected entry points, the rendered references, the advisor digest and TEA knowledge. The locked modules contain additional workflows outside this selection. In particular the quarantined project-context writer is excluded.
 
-Hermes Kanban owns scheduling. Stackato enforces workspace access, the quality contract, delivery consent, verification and Bitbucket posting. Amelia runs directly with the built-in review disabled. The independent reviewer uses BMAD low depth (two inline passes, handoff only). Medium and high require subagents in unattended mode. The host separately requires fresh checks for approval. BMAD Loop, automatic merges and deployments are disabled.
+Hermes Kanban owns scheduling. Stackato enforces workspace access, the quality contract, delivery consent, verification and Bitbucket posting. Amelia runs directly with the built-in review disabled. Her official REVIEW command loads the packaged `bmad-code-review` skill on demand. Stackato routes standalone reviews and final approval to a separate read-only Hermes profile running that same skill in a fresh session. Only that profile can issue an independent verdict. The independent reviewer uses BMAD low depth (two inline passes, handoff only). Medium and high require subagents in unattended mode. The host separately requires fresh checks for approval. BMAD Loop, automatic merges and deployments are disabled.
 
 ## Installation
 

@@ -1,5 +1,5 @@
 import { profileFor, roleFor } from '../../scripts/core.mjs'
-import { commentStatus, reportFor, reviewHandoff, refs } from './reports.mjs'
+import { commentStatus, preliminaryFindings, reportFor, reviewHandoff, refs } from './reports.mjs'
 import { createHash } from 'node:crypto'
 import {
   targetFor,
@@ -312,6 +312,11 @@ function rows(id) {
     return db
       .prepare(
         `select id, title, assignee,status,model_override,provider_override,reasoning_effort, created_at, started_at, completed_at, created_by, workspace_path,body,
+      case when status='running' then 'running:' || current_run_id
+           when status in ('ready','review') then status || ':' || (select max(id) from task_events where task_id=t.id)
+           end as stop_token,
+      case when status='blocked' then (select case when json_valid(payload) then json_extract(payload,'$.stackato_stop') end
+          from task_events where task_id=t.id and kind='blocked' order by id desc limit 1) end as stopped,
       (select ended_at from task_runs where task_id=t.id order by id desc limit 1) as ended,
       (select case when r.outcome='blocked' and r.ended_at is not null and
           (t.status='blocked' or (t.status='triage' and exists (
@@ -342,11 +347,13 @@ function summarize(id, list) {
     title: r.title,
     role: roleFor(r.assignee),
     status: r.status,
+    stopToken: r.stop_token || undefined,
+    stopped: !!r.stopped,
     created: r.created_at * 1000,
     started: r.started_at ? r.started_at * 1000 : undefined,
     ended: r.completed_at || r.ended ? (r.completed_at || r.ended) * 1000 : undefined,
     commentAt: r.comment_at ? r.comment_at * 1000 : undefined,
-    result: r.result,
+    result: r.stopped ? 'Stopped by you. Resume the assignment to continue.' : r.result,
     comment: r.comment,
     failure: r.failure,
     model: r.model_override,
@@ -389,6 +396,7 @@ function locate(key) {
 }
 function reworkOffer(info, state, task) {
   if (
+    task?.stopped ||
     !info.write ||
     !info.checkout ||
     state.restricted ||
@@ -476,6 +484,23 @@ export function authorizeRework({ key, confirm, push, run, fingerprint, recovery
   }
   return { ok: true }
 }
+export function stopCard({ key, token }) {
+  const { info, task } = locate(key)
+  if (task.stop_token !== token || !roles.includes(roleFor(task.assignee)))
+    throw Error('This run has changed. Refresh the assignment before stopping it.')
+  try {
+    runKanbanAdapter('kanban-stop.py', {
+      board: board(info.id),
+      card: task.id,
+      profile: task.assignee,
+      workspace: info.workspace,
+      token,
+    })
+  } catch {
+    throw Error('Hermes could not confirm the stop. Check the current run and retry if still active.')
+  }
+  return { stopped: true }
+}
 export function resumeCard({ key, text, allowWrite, push }) {
   const { info, task } = locate(key)
   if (!roles.includes(roleFor(task.assignee))) throw Error('Unknown agent.')
@@ -540,6 +565,7 @@ export function details(key) {
     : []
   return {
     cards: group,
+    preliminary: stale ? undefined : preliminaryFindings(info, state, group.find((c) => c.status === 'blocked')),
     review: info.pilot ? undefined : reportFor(info, state, group, boardFile(info.id)),
     models: history(boardFile(info.id), info, state.checkpoints, profiles, state.quality?.history),
     workflow: info.workflow || info.action || 'review',

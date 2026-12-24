@@ -26,7 +26,7 @@ import {
 } from './core.mjs'
 
 import { prepare, lockId } from './bmad.mjs'
-import { hostConfig, manifestFor, agentReady, pluginDir, yaml, instructions } from './agents.mjs'
+import { hostConfig, manifestFor, agentReady, agentSkills, pluginDir, yaml, instructions } from './agents.mjs'
 import { mergeManaged } from './models.mjs'
 import { save } from './core.mjs'
 import { isDeepStrictEqual } from 'node:util'
@@ -74,9 +74,11 @@ try {
     save(join(dir, 'distribution.yaml'), manifest)
     writeFileSync(join(dir, 'SOUL.md'), instructions(role))
     writeFileSync(join(dir, 'config.yaml'), JSON.stringify(config, null, 2) + '\n')
-    const contents = join(dir, 'skills', name)
-    if (existsSync(contents)) rmSync(contents, { recursive: true })
-    cpSync(join(prepared, 'hosts', name), contents, { recursive: true })
+    for (const skill of agentSkills(role)) {
+      const contents = join(dir, 'skills', skill)
+      if (existsSync(contents)) rmSync(contents, { recursive: true })
+      cpSync(join(prepared, 'hosts', skill), contents, { recursive: true })
+    }
     const bundled = join(dir, 'plugins/stackato-guard')
     mkdir(bundled)
     for (const file of ['__init__.py', 'plugin.yaml'])

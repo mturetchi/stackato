@@ -1,3 +1,4 @@
+import { StopTasks } from './Stop'
 import { AgentTimeline } from './RunActivity'
 import { QualityPanel, QualityDashboard } from './Quality'
 import { ReviewCoverage, ReviewReport } from './Review'
@@ -28,6 +29,9 @@ import {
   Badge,
   Empty,
   roleName,
+  teamRole,
+  teamRoles,
+  teamReady,
   pretty,
   api,
   signInAtlassian,
@@ -42,6 +46,12 @@ import {
 const Diff = lazy(() => import('./Diff'))
 export type Action = (fn: () => Promise<void>) => void
 
+function assignments(cards: Card[], role: string) {
+  return cards
+    .filter((card) => teamRole(card.role) === role && ['running', 'review', 'ready'].includes(card.status))
+    .sort((a, b) => Number(b.status === 'running') - Number(a.status === 'running'))
+}
+
 export function AgentList({
   agents,
   cards,
@@ -53,23 +63,38 @@ export function AgentList({
 }) {
   return (
     <div className="agentlist">
-      {Object.entries(profiles).map(([role, [, , label]]) => {
-        const agent = agents.find((a) => a.role === role)
-        const active = cards.find((c) => c.role === role && ['running', 'review', 'ready'].includes(c.status))
+      {teamRoles.map((role) => {
+        const active = assignments(cards, role)
+        const first = active[0]
         return (
           <button
             key={role}
-            onClick={() => open(role)}
-            title={agent?.auth ? 'Inspect agent' : 'Configure agent'}
+            onClick={() => open(first?.role ?? role)}
+            title={teamReady(agents, role) ? 'Inspect agent' : 'Configure agent'}
           >
             <Glyph name={role} />
             <span className="grow text-left">
-              {roleName(role)}
-              <small>{active?.model ? active.model + ' · ' + active.effort : label}</small>
-            </span>
-            <span className={'agent-status ' + (active ? 'busy' : '')}>
-              <i />
-              {active ? pretty(active.status) : 'Idle'}
+              <span className="row">
+                {roleName(role)}
+                <span className={'agent-status ' + (first ? 'busy' : '')}>
+                  <i />
+                  {first ? pretty(first.status) : 'Idle'}
+                </span>
+              </span>
+              {!first && <small>{profiles[role][2]}</small>}
+              {active.map((card) => (
+                <span className="block" key={card.id}>
+                  {(role === 'developer' || active.length > 1) && (
+                    <small className="block text-accent">
+                      {card.role === 'reviewer' ? 'Code Review · Read-only' : profiles[role][2]}
+                      {active.length > 1 && ' · ' + pretty(card.status)}
+                    </small>
+                  )}
+                  {card.model && (
+                    <small className="block">{[card.model, card.effort].filter(Boolean).join(' · ')}</small>
+                  )}
+                </span>
+              ))}
             </span>
           </button>
         )
@@ -153,7 +178,7 @@ export function Settings({
           <h3>Hermes {health?.version}</h3>
           <p>
             {health ? (health.online ? 'Gateway connected' : 'Gateway unavailable') : 'Checking gateway…'}
-            {health && <> · {health.installed} of 8 BMAD agents installed</>}
+            {health && <> · {health.installed} of 8 Hermes profiles installed</>}
           </p>
         </div>
         <Button variant="secondary" onClick={toggle}>
@@ -257,7 +282,7 @@ export function Settings({
           </p>
         )}
         {account?.plan && <p className="mt-3">{account.plan} subscription</p>}
-        {account?.windows.map((w) => (
+        {account?.windows?.map((w) => (
           <p key={w.label}>
             {w.label} {w.used != null ? Math.max(0, 100 - w.used) + '% remaining' : ''}
             {w.reset ? ' · Resets ' + new Date(w.reset).toLocaleString() : ''}
@@ -302,25 +327,49 @@ export function Settings({
       )}
       <h2>Agent models</h2>
       <div className="rolegrid">
-        {agents.map((a) => (
-          <button key={a.role} className={role === a.role ? 'selected' : ''} onClick={() => setRole(a.role)}>
-            <Glyph name={a.role} small />
-            {roleName(a.role)}
-            {a.auth && a.ready ? <Check className="ml-auto text-accent" size={14} /> : null}
-          </button>
-        ))}
+        {agents
+          .filter((a) => teamRole(a.role) === a.role)
+          .map((a) => (
+            <button
+              key={a.role}
+              className={teamRole(role) === a.role ? 'selected' : ''}
+              onClick={() => setRole(a.role)}
+            >
+              <Glyph name={a.role} small />
+              {roleName(a.role)}
+              {teamReady(agents, a.role) && <Check className="ml-auto text-accent" size={14} />}
+            </button>
+          ))}
       </div>
       {agent && (
         <div className="box">
+          {teamRole(role) === 'developer' && (
+            <div className="flex flex-wrap gap-2 mb-4" role="group" aria-label="Amelia mode">
+              {['developer', 'reviewer'].map((mode) => (
+                <Button
+                  key={mode}
+                  variant={role === mode ? 'default' : 'secondary'}
+                  aria-pressed={role === mode}
+                  onClick={() => setRole(mode)}
+                >
+                  {mode === 'developer' ? 'Development' : 'Code Review'}
+                </Button>
+              ))}
+            </div>
+          )}
           <div className="row">
             <h3 className="flex items-center gap-2">
               <Glyph name={role} />
-              {roleName(role)}
+              {role === 'reviewer' ? 'Amelia · Code Review' : roleName(role)}
             </h3>
             <Badge status={agent.status || 'unverified'} />
           </div>
           {agent.installationIssue && <p className="warning mt-2">{agent.installationIssue}</p>}
-          <p className="my-3">{agent.identity}</p>
+          <p className="my-3">
+            {role === 'reviewer'
+              ? 'The bmad-code-review skill runs in a separate read-only session. Its model and reasoning settings apply only to independent reviews.'
+              : agent.identity}
+          </p>
           <p>
             {agent.provider} · {agent.model} · {agent.effort} ·{' '}
             {agent.override ? 'Local override' : 'Recommended'}
@@ -441,37 +490,42 @@ export function Team({
   return (
     <div className="page">
       <h1>Agents</h1>
-      <p>Eight specialists share a project board. Select an agent to configure it.</p>
+      <p>Amelia can run Code Review. A separate read-only session handles independent approval.</p>
       {project === 'vivai-va' && <QualityDashboard project={project} />}
-      {agents.map((a) => (
-        <div className="box" key={a.role}>
-          <button className="row w-full" onClick={() => open(a.role)}>
-            <h3 className="flex items-center gap-3">
-              <Glyph name={a.role} />
-              {roleName(a.role)}
-            </h3>
-            <span className="flex items-center gap-2 text-xs">
-              {a.model} · {a.effort}
-              <ChevronRight size={16} />
-            </span>
-          </button>
-          <p className="my-3">{a.identity}</p>
-          <div className="flex flex-wrap gap-1">
-            {a.skills.map((s) => (
-              <span className="tag" key={s}>
-                {s}
+      {agents
+        .filter((a) => teamRole(a.role) === a.role)
+        .map((a) => (
+          <div className="box" key={a.role}>
+            <button className="row w-full" onClick={() => open(a.role)}>
+              <h3 className="flex items-center gap-3">
+                <Glyph name={a.role} />
+                {roleName(a.role)}
+              </h3>
+              <span className="flex items-center gap-2 text-xs">
+                {a.model} · {a.effort}
+                <ChevronRight size={16} />
               </span>
-            ))}
-          </div>
-          {cards
-            .filter((c) => c.role === a.role && ['ready', 'running', 'review'].includes(c.status))
-            .map((c) => (
+            </button>
+            <p className="my-3">
+              {a.role === 'developer'
+                ? 'Implements changes, fixes findings and runs Code Review on request.'
+                : a.identity}
+            </p>
+            <div className="flex flex-wrap gap-1">
+              {a.skills.map((s) => (
+                <span className="tag" key={s}>
+                  {s}
+                </span>
+              ))}
+            </div>
+            {assignments(cards, a.role).map((c) => (
               <div key={c.id} className="mt-3">
-                <Badge status={c.status} /> {c.title}
+                <Badge status={c.status} /> {c.role === 'reviewer' && 'Code Review · Read-only · '}
+                {c.title}
               </div>
             ))}
-        </div>
-      ))}
+          </div>
+        ))}
     </div>
   )
 }
@@ -598,6 +652,7 @@ export function Board({ cards, select }: { cards: Card[]; select: (card: string)
                   <span className="flex gap-2 items-center mb-3">
                     <Glyph name={c.role} small />
                     {roleName(c.role)}
+                    {c.stopped && <Badge status="stopped" />}
                     {c.status === 'triage' && <Badge status={c.status} />}
                   </span>
                   {c.title}
@@ -783,6 +838,7 @@ export function TaskPage({
       )}
       {detail && (
         <>
+          <StopTasks cards={detail.cards} />
           {!detail.review && <ReviewCoverage pr={detail.comparison} />}
           {detail.review && <ReviewReport task={task} detail={detail} openReview={openReview} />}
           <Delivery task={task} detail={detail} key={task + detail.deliveryPlan?.digest} />
@@ -865,6 +921,7 @@ export function TaskPage({
                     ? 'Clarify for ' + roleName(blocked.role) + ' instead'
                     : 'Resume ' + roleName(blocked.role)}
                 </h3>
+                {blocked.stopped && <p>Stopped by you. Your files and checkpoints are preserved.</p>}
                 <textarea
                   value={answer}
                   placeholder="Add clarification or describe what changed…"
@@ -908,6 +965,7 @@ export function TaskPage({
                     <Badge status={r?.outcome || 'missing'} />
                   </div>
                   <Stamp at={r?.at} label="Checked" />
+                  {r?.diagnostic && <p className="warning">{r.diagnostic}</p>}
                   {r && (
                     <details>
                       <summary>

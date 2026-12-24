@@ -119,7 +119,13 @@ else:
         assert name in (installed/"SOUL.md").read_text()
         assert (installed/"plugins/stackato-guard/runtime.json").is_file()
         assert (installed/"skills"/name/"SKILL.md").is_file()
-    print("Clean eight-agent installation and update passed.",flush=True)
+    review = hosts["reviewer"]
+    dev_skills = profiles/hosts["developer"]/"skills"
+    review_skills = profiles/review/"skills"
+    assert (dev_skills/review/"SKILL.md").read_bytes() == (review_skills/review/"SKILL.md").read_bytes()
+    assert (dev_skills/review/"references").is_dir()
+    assert not (review_skills/hosts["developer"]).exists()
+    print("Clean eight-profile installation and update passed.",flush=True)
 
     def cli(*args):
         return subprocess.check_output(["node",str(CLI),*args],env=env,text=True).strip()
@@ -150,6 +156,42 @@ else:
         cli("onboard-project",project,"--local")
         item=json.loads(cli("memory","list",project))[0]
         cli("memory","approve",project,item["id"])
+    # Stop one verified synthetic process, keep its work, and reject stale clicks on resume.
+    testcard=re.search(r"Card: (\w+)",cli("review-change","hermes-style","--hold"))[1]
+    worker(testcard,"reviewer","""
+import subprocess, threading, runpy
+from hermes_cli.kanban_db_dispatch import _set_worker_pid
+from pathlib import Path
+import sys
+stop=runpy.run_path(str(Path.home()/"stackato/scripts/kanban-stop.py"))["stop"]
+data=dict(card=tid,token=f"running:{task.current_run_id}",workspace=task.workspace_path,profile=task.assignee)
+with subprocess.Popen(["sleep","60"]) as child:
+    try:
+        _set_worker_pid(conn,tid,child.pid,run_id=task.current_run_id,claim_lock=task.claim_lock)
+        waiter=threading.Thread(target=child.wait,daemon=True)
+        waiter.start()
+        for invalid in [dict(data,token="running:0"),dict(data,workspace="/"),dict(data,profile="bmad-agent-dev")]:
+            try: stop(conn,invalid)
+            except ValueError: pass
+            else: raise AssertionError("Accepted a different run")
+        assert child.poll() is None
+        stop(conn,data)
+        waiter.join(3)
+        assert not waiter.is_alive() and child.returncode<0
+    finally:
+        if child.poll() is None: child.terminate()
+kb.recompute_ready(conn)
+assert kb.get_task(conn,tid).status=="blocked" and Path(task.workspace_path).is_dir()
+assert kb.unblock_task(conn,tid)
+assert kb.get_task(conn,tid).status=="ready"
+try: stop(conn,data)
+except ValueError: pass
+else: raise AssertionError("Accepted stale stop after resume")
+event=conn.execute("SELECT max(id) FROM task_events WHERE task_id=?",(tid,)).fetchone()[0]
+stop(conn,dict(data,token=f"ready:{event}"))
+assert kb.get_task(conn,tid).status=="blocked"
+""")
+    print("Verified worker stop, sticky hold, resume and stale stop refusal passed.",flush=True)
     outside=re.search(r"Card: (\w+)",cli("investigate","other","inspect","--hold"))[1]
     other=cli("path","other",outside)
     route=re.search(r"Card: (\w+)",cli("ask","hermes-style","inspect the package","--hold"))[1]
@@ -277,6 +319,10 @@ ok('kanban_complete',summary='Synthetic reproduction details for the next stage.
 """)
     worker(cards[-1],"developer","""
 ctx=ok(operation='context')
+assert ctx['bmad']['name']=='bmad-agent-dev'
+assert ctx['skills']==['bmad-agent-dev']
+review=json.loads(model_tools.handle_function_call('skill_view',{'name':'bmad-code-review'}))
+assert review.get('success') and '# Code Review' in review['content'],review.get('error')
 assert ctx['shell']=='host' and ctx['autoPush'] and ctx['branch'].startswith('codex/')
 result=ok(operation='workspace',command='echo example > new-file && git add new-file && git commit -m example')
 assert result['status']==0,result

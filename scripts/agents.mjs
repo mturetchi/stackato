@@ -34,7 +34,10 @@ export function yaml(path) {
     }),
   )
 }
-export const agentSkills = (role) => [profileFor(role)]
+// The first skill is the entry point. Amelia can invoke REVIEW on demand
+// without inheriting the independent review profile's approval authority.
+export const agentSkills = (role) =>
+  role === 'developer' ? [profileFor(role), profileFor('reviewer')] : [profileFor(role)]
 export function instructions(role) {
   const name = profileFor(role)
   const host =

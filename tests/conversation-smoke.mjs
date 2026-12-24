@@ -89,7 +89,52 @@ try {
   page.setDefaultTimeout(7500)
   const errors = []
   page.on('pageerror', (err) => errors.push(err.message))
+  const reviewTasks = '**/api/projects/feed-monitor/tasks'
+  const reviewCard = {
+    id: 'feed-monitor~t_review',
+    title: 'Synthetic review',
+    card: 't_review',
+    stopToken: 'running:14',
+    role: 'reviewer',
+    status: 'running',
+    model: astra,
+    effort: 'xhigh',
+  }
+  const integration = '**/api/integrations/atlassian'
+  await page.route(integration, (route) => route.fulfill({ json: { state: 'connected' } }))
+  await page.route(reviewTasks, (route) => route.fulfill({ json: [reviewCard] }))
   await page.goto(ticket().replace(':41768', ':' + port))
+  await page.getByText('Hermes connected').waitFor()
+  const team = page.locator('.agentlist')
+  const amelia = team.getByRole('button', { name: /Amelia/ })
+  await amelia.getByText('Code Review · Read-only', { exact: true }).waitFor()
+  assert.equal(await team.getByRole('button').count(), 7)
+  assert.match(await page.locator('.railbody .group').first().innerText(), /team\s*7/i)
+  assert.equal(await amelia.locator('.agent-status').innerText(), 'Running')
+  assert.match(await amelia.innerText(), /gpt-6.3-astra · xhigh/)
+  await page.locator('.activity').screenshot({ path: '/tmp/stackato-amelia-review.png' })
+  const stops = []
+  await page.route('**/api/tasks/feed-monitor~t_review/stop', (route) => {
+    stops.push(route.request().postDataJSON())
+    return route.fulfill({ json: { stopped: true } })
+  })
+  const stopReview = page.getByRole('button', { name: 'Stop Code Review', exact: true })
+  await stopReview.click()
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  assert.equal(stops.length, 0)
+  await stopReview.click()
+  await page.getByRole('button', { name: 'Stop assignment' }).click()
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  assert.deepEqual(stops, [{ token: 'running:14' }])
+  await amelia.click()
+  const modes = page.getByRole('group', { name: 'Amelia mode' })
+  await modes.getByRole('button', { name: 'Code Review', pressed: true }).waitFor()
+  await modes.getByRole('button', { name: 'Development' }).click()
+  await modes.getByRole('button', { name: 'Development', pressed: true }).waitFor()
+  // A fresh page isolates the Settings provider cache from the OAuth tests below.
+  await page.unroute(reviewTasks)
+  await page.unroute(integration)
+  await page.reload()
   await page.getByText('Hermes connected').waitFor()
   const input = page.getByLabel('Request', { exact: true })
   assert.equal(await page.getByText('Select PR', { exact: true }).count(), 0)
@@ -698,7 +743,7 @@ try {
   await page.reload()
   const grant = page.getByRole('button', { name: 'Authorize one more round' })
   await grant.waitFor()
-  await page.getByText('BMAD Reviewer’s reason').click()
+  await page.getByText('Code Review’s reason').click()
   await page.getByText('F1 remains after two corrections.').first().waitFor()
   assert.equal(grants.length, 0)
   await grant.click()
@@ -926,7 +971,7 @@ try {
   await page.getByText('Agents ready', { exact: true }).waitFor()
   await input.fill('hello')
   await input.press('Enter')
-  await page.getByText(/BMad · Local SOUL.md/).waitFor()
+  await page.getByText(/The BMad Agent · Local SOUL.md/).waitFor()
   assert.equal(await input.inputValue(), 'hello')
   assert.equal(await page.getByRole('heading', { name: 'Settings' }).count(), 0)
   staff[0] = healthy
@@ -1019,10 +1064,102 @@ try {
   await page.getByRole('button', { name: 'Confirm implementation' }).waitFor()
   await page.getByText(/Merged · development at/).waitFor()
   await page.getByText(/One user-reported defect/).waitFor()
-  assert.equal(await page.getByText('BMad blocked').count(), 0)
+  assert.equal(await page.getByText('The BMad Agent blocked').count(), 0)
   assert.equal(await page.locator('.preview input[type="checkbox"]').count(), 0)
   assert.equal(await page.getByRole('button', { name: 'Confirm implementation' }).count(), 1)
   console.log('Read-only blocker recovery on a merged PR stops at local implementation consent.')
+  await page.unrouteAll()
+  const blockedReviewCard = 'feed-monitor~t_review'
+  const reviewRequest = {
+    ...originalRow,
+    canPrepareFix: false,
+    text: 'Review PR #5276',
+    plan: { suggested: 'review-change', roles: ['orchestrator', 'reviewer'], write: false, head: commit },
+  }
+  await page.route('**/api/conversations/' + saved.id, (route) =>
+    route.fulfill({ json: { messages: [], requests: [reviewRequest], stream: '' } }),
+  )
+  let resumed = 0
+  await page.route('**/api/tasks/' + reviewRequest.card, (route) =>
+    route.fulfill({
+      json: {
+        workflow: 'review-change',
+        head: commit,
+        write: false,
+        push: false,
+        stale: false,
+        comparison: { prId: 5276, source: 'feature', destination: 'main', files: 2 },
+        cards: [
+          {
+            id: blockedReviewCard,
+            root: reviewRequest.card,
+            role: 'reviewer',
+            status: resumed ? 'running' : 'blocked',
+            result: 'NU1101',
+          },
+        ],
+        preliminary: [
+          {
+            title: 'Broken binding',
+            location: 'ui.ts:1',
+            severity: 'high',
+            problem: 'Missing a required field.',
+          },
+        ],
+        models: [],
+        required: ['discussion'],
+        results: { discussion: { role: 'reviewer', selected: 0, outcome: 'failed' } },
+        commits: [],
+        checkpoints: [],
+        files: [],
+      },
+    }),
+  )
+  await page.route('**/api/tasks/' + blockedReviewCard + '/resume', (route) => {
+    const payload = route.request().postDataJSON()
+    assert.equal(payload.allowWrite, false)
+    assert.equal(payload.push, false)
+    resumed++
+    return route.fulfill({ json: { ok: true } })
+  })
+  await page.reload()
+  await page.getByText('Preliminary findings · 1').click()
+  await page.getByText(/Broken binding/).click()
+  await page.getByText('Missing a required field.').waitFor()
+  assert.equal(await page.getByText('Load request for a fresh review').count(), 0)
+  assert.equal(await page.getByRole('button', { name: /Post|Fix findings/ }).count(), 0)
+  const resumeReview = page.getByRole('button', { name: 'Resume review on this snapshot' })
+  await resumeReview.click()
+  await resumeReview.waitFor({ state: 'detached' })
+  assert.equal(resumed, 1)
+  await page.unrouteAll()
+  console.log('Blocked review keeps preliminary notes separate and resumes only the same read-only card.')
+  await page.getByText('New request', { exact: true }).click()
+  const realGateway = ws.gateway
+  const slowReply = Promise.withResolvers()
+  const beforeStop = launches.length
+  ws.gateway = async (data, role, emit) => {
+    if (data.action === 'submit') {
+      emit({ kind: 'accepted', admission: 'slow-admission' })
+      return slowReply.promise
+    }
+    if (data.action === 'stop') {
+      assert.equal(data.admission, 'slow-admission')
+      slowReply.resolve({ outcome: 'interrupted' })
+      return { stopped: true }
+    }
+    if (data.action === 'history') return { messages: [] }
+    return realGateway(data, role, emit)
+  }
+  await input.fill('Investigate the synthetic failure')
+  await input.press('Enter')
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await page.getByText('Stopped by you. No task was started.').waitFor()
+  await page.reload()
+  await page.getByText('Stopped by you. No task was started.').waitFor()
+  await page.getByRole('button', { name: 'Send request' }).waitFor()
+  assert.equal(launches.length, beforeStop)
+  console.log('Stopping an admitted reply prevents dispatch and survives reload.')
   assert.deepEqual(errors, [])
   console.log('Streaming, consent, follow-up and in-chat recovery from a stale agent check passed.')
 } finally {

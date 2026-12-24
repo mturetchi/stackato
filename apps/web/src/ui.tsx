@@ -19,7 +19,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { Button } from './components/ui/button'
-import type { Atlassian, AtlassianLoginResult } from '../../../packages/contracts/index'
+import type { Agent, Atlassian, AtlassianLoginResult } from '../../../packages/contracts/index'
 import type { ReactNode, CSSProperties } from 'react'
 export { Button }
 export type {
@@ -35,9 +35,9 @@ export type {
   RequestRow,
 } from '../../../packages/contracts/index'
 const bmadNames: Record<string, string> = {
-  orchestrator: 'BMad',
+  orchestrator: 'The BMad Agent',
   developer: 'Amelia',
-  reviewer: 'BMAD Reviewer',
+  reviewer: 'Code Review',
   qa: 'Murat',
   architect: 'Winston',
   analyst: 'Mary',
@@ -48,14 +48,23 @@ export const roleName = (role: string) =>
   bmadNames[role] ||
   (role === 'qa' ? 'QA' : role === 'devops' ? 'DevOps' : role[0].toUpperCase() + role.slice(1))
 export const profiles: Record<string, [LucideIcon, string, string]> = {
-  orchestrator: [Workflow, '#56d9bd', 'BMAD advisor'],
+  orchestrator: [Workflow, '#56d9bd', 'Coordination'],
   architect: [Layers, '#a890fa', 'Architecture'],
   analyst: [ClipboardList, '#7bb7ff', 'Business rules'],
   developer: [CodeXml, '#73dda5', 'Developer'],
-  reviewer: [FileSearch, '#ffba66', 'Code review'],
+  reviewer: [FileSearch, '#ffba66', 'Independent skill'],
   qa: [ShieldCheck, '#69caf5', 'Test architect'],
   designer: [PenTool, '#f68ebe', 'UX and interfaces'],
   pm: [ClipboardList, '#94a6ff', 'Product management'],
+}
+// A skill can have its own Hermes profile without being a separate team member.
+// Keep raw roles on cards and API calls so that approval and model settings stay isolated.
+export const teamRole = (role: string) => (role === 'reviewer' ? 'developer' : role)
+export const teamRoles = Object.keys(profiles).filter((role) => teamRole(role) === role)
+export function teamReady(agents: Agent[], role: string) {
+  return Object.keys(profiles)
+    .filter((profile) => teamRole(profile) === role)
+    .every((profile) => agents.some((a) => a.role === profile && a.ready && a.auth))
 }
 const repos: Record<string, [LucideIcon, string]> = {
   'feed-monitor': [Activity, '#56d9bd'],

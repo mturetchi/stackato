@@ -920,12 +920,18 @@ test('Sending hello refreshes managed instructions without changing login, permi
   const config = hostConfig(role)
   save(join(dir, 'config.yaml'), config)
   save(join(dir, 'distribution.yaml'), { ...manifestFor(role), source: dist })
-  save(join(plugin, 'runtime.json'), { tasks, role, profile:name,lockId:(await import('../scripts/bmad.mjs')).lockId, worker: join(source, 'scripts/worker.mjs') })
+  save(join(plugin, 'runtime.json'), {
+    tasks,
+    role,
+    profile: name,
+    lockId: (await import('../scripts/bmad.mjs')).lockId,
+    worker: join(source, 'scripts/worker.mjs'),
+  })
   for (const part of ['plugin.yaml', '__init__.py']) copyFileSync(join(pluginDir, part), join(plugin, part))
   for (const skill of agentSkills(role)) {
     mkdir(join(dir, 'skills', skill))
     mkdir(join(dist, 'skills', skill))
-    for(const root of [dir,dist])writeFileSync(join(root, 'skills', skill, 'SKILL.md'), 'Fixture')
+    for (const root of [dir, dist]) writeFileSync(join(root, 'skills', skill, 'SKILL.md'), 'Fixture')
   }
   const old = 'Previously installed instructions'
   for (const file of [active, baseline]) writeFileSync(file, old)
@@ -1055,4 +1061,81 @@ test('A blocked read-only finding can prepare one confirmed fix without replayin
   await call(path + '/messages', { id: randomUUID(), mode: 'auto', text: 'PR #229\n' + text }, 400)
   insert(randomUUID(), 'Other PR', { target: { ...target, prId: 229 } }, project + '~t_other')
   await call(path + '/messages', { id: randomUUID(), mode: 'auto', text }, 400)
+})
+
+test('Stop binds to a single admission, rejects a foreign chat and prevents delayed scheduling', async (t) => {
+  const { call, ws, launched } = await fixture(t)
+  const id = randomUUID(),
+    other = randomUUID(),
+    request = randomUUID()
+  for (const key of [id, other]) await call('conversations', { id: key, project: 'feed-monitor' })
+  const pending = Promise.withResolvers()
+  const cancelled = []
+  const initial = ws.gateway
+  let accept
+  ws.gateway = async (data, role, emit) => {
+    if (data.action === 'stop') {
+      cancelled.push([data.session, data.admission])
+      return { stopped: true }
+    }
+    if (data.action !== 'submit') return initial(data, role, emit)
+    accept = () => emit({ kind: 'accepted', admission: 'native-id' })
+    return pending.promise
+  }
+  const url = 'conversations/' + id
+  await call(url + '/messages', { id: request, mode: 'task', text: 'Investigate this error' })
+  await call('conversations/' + other + '/stop', { request }, 400)
+  await call(url + '/stop', { request, admission: 'untrusted' }, 400)
+  assert.equal((await call(url + '/stop', { request })).stopped, false)
+  assert.equal((await call(url)).requests[0].stage, 'stopping')
+  accept()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal((await call(url + '/stop', { request })).stopped, true)
+  assert.deepEqual(cancelled, [[id, 'native-id']])
+  ws.gateway = initial
+  await call(url + '/messages', { id: randomUUID(), mode: 'chat', text: 'hello' })
+  pending.resolve({ outcome: 'completed' })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(
+    (await call(url)).requests.map((r) => r.stage),
+    ['stopped', 'chat'],
+  )
+  assert.equal(launched.length, 0)
+})
+test('Restart retries the exact pending cancellation and never resubmits stopped input', async (t) => {
+  const { call, ws } = await fixture(t)
+  const id = randomUUID(),
+    request = randomUUID()
+  await call('conversations', { id, project: 'feed-monitor' })
+  ws.sql(
+    "INSERT INTO requests VALUES(?,?,'hello','hello','auto',1,'{}','stopping',0,1,NULL,NULL)",
+    request,
+    id,
+  )
+  ws.sql('INSERT INTO admissions VALUES(?,?)', request, 'active-id')
+  const actions = []
+  ws.gateway = async (data) => {
+    actions.push(data)
+    return { stopped: true }
+  }
+  ws.recover()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(actions, [{ action: 'stop', session: id, admission: 'active-id' }])
+  assert.equal(ws.one('SELECT stage FROM requests WHERE id=?', request).stage, 'stopped')
+  assert.equal(ws.one('SELECT * FROM admissions'), undefined)
+})
+test('Only a typed assignment generation can be stopped via the authenticated API', async (t) => {
+  const { ws, call } = await fixture(t)
+  const key = 'feed-monitor~t_demo'
+  const url = 'tasks/' + key + '/stop'
+  const calls = []
+  ws.run = async (job, data) => {
+    calls.push([job, data])
+    return { stopped: true }
+  }
+  await call(url, { token: 'running:14', pid: 111 }, 400)
+  await call(url, { token: 'running:0' }, 400)
+  await call(url, { token: 'running:14' }, 403, { origin: 'https://example.org' })
+  await call(url, { token: 'running:14' })
+  assert.deepEqual(calls, [['stop', { key, token: 'running:14' }]])
 })
