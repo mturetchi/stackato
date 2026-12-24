@@ -1,0 +1,10 @@
+{
+  "orchestrator": ["gpt-6.2-sol", "high"],
+  "architect": ["gpt-6.3-astra", "xhigh"],
+  "developer": ["gpt-6.3-astra", "xhigh"],
+  "reviewer": ["gpt-6.3-astra", "xhigh"],
+  "qa": ["gpt-6.2-sol", "high"],
+  "analyst": ["gpt-6.3-astra", "high"],
+  "designer": ["gpt-6.3-astra", "high"],
+  "pm": ["gpt-6.3-astra", "high"]
+}

@@ -153,7 +153,7 @@ export function Settings({
           <h3>Hermes {health?.version}</h3>
           <p>
             {health ? (health.online ? 'Gateway connected' : 'Gateway unavailable') : 'Checking gateway…'}
-            {health && <> · {health.installed} of 8 agents installed</>}
+            {health && <> · {health.installed} of 8 BMAD agents installed</>}
           </p>
         </div>
         <Button variant="secondary" onClick={toggle}>
@@ -202,7 +202,7 @@ export function Settings({
           <Badge status={account?.status || 'Checking'} />
         </div>
         <p className="my-3">
-          One Hermes sign-in for all eight agents. Other local Hermes profiles can inherit this login. Your
+          One Hermes sign-in for all BMAD agents. Other local Hermes profiles can inherit this login. Your
           Codex app keeps its own session.
         </p>
         <div className="flex flex-wrap gap-2">

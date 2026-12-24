@@ -1,3 +1,4 @@
+import { profileFor, roleFor } from '../../scripts/core.mjs'
 import { DatabaseSync } from 'node:sqlite'
 import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -8,7 +9,9 @@ import { safeText } from '../../scripts/memory.mjs'
 // compression continuations in this same Kanban workspace, never a fork.
 export function sessionMetrics(role, session, workspace, root = profiles) {
   if (!roles.includes(role) || !session) return {}
-  const path = join(root, 'stackato-' + role, 'state.db')
+  const legacy = 'stackato-' + role
+  const active = join(root, profileFor(role), 'state.db')
+  const path = existsSync(active) ? active : join(root, legacy, 'state.db')
   if (!existsSync(path)) return {}
   let db
   try {
@@ -19,7 +22,8 @@ export function sessionMetrics(role, session, workspace, root = profiles) {
         ? { actual: row.model, tokens: (row.input_tokens ?? 0) + (row.output_tokens ?? 0) || undefined }
         : {}
     }
-    const profile = 'stackato-' + role
+    const profile = db.prepare('SELECT profile_name FROM sessions WHERE id=?').get(session)?.profile_name
+    if (profile !== profileFor(role) && profile !== legacy) return {}
     const select = db.prepare(`SELECT id,model,started_at,ended_at,end_reason,input_tokens,output_tokens,
       cache_read_tokens,cache_write_tokens,reasoning_tokens,tool_call_count,api_call_count
       FROM sessions WHERE id=? AND source='kanban' AND cwd=? AND profile_name=?`)
@@ -241,7 +245,7 @@ export function history(file, info, checkpoints = [], root = profiles, assessmen
     const entries = []
     for (const r of runs) {
       if (!Object.hasOwn(info.cards || {}, r.task_id)) continue
-      const role = (r.profile || info.cards[r.task_id]).replace(/^stackato-/, '')
+      const role = roleFor(r.profile || info.cards[r.task_id])
       if (!roles.includes(role)) continue
       const decision = decisions.findLast(
         (d) => d.role === role && d.card === r.task_id && Date.parse(d.at) < (r.started_at + 1) * 1000,

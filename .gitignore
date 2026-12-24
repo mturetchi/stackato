@@ -431,3 +431,8 @@ FodyWeavers.xsd
 !/packages/core/
 !/packages/contracts/
 !/packages/hermes-client/
+
+/bmad/.hermes/
+/bmad/.agents/
+/bmad/_bmad*/
+/bmad/.restore-*/

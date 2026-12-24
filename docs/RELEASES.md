@@ -1,3 +1,7 @@
+# BMAD migration · Unreleased
+
+[BMAD on Hermes](BMAD.md) replaces the original Stackato identities and skills with Core Tools and Method 7.3.0 and Test Architect 4.10.3. The new chat entry point is `hermes -p bmad`. John handles product planning and Winston handles infrastructure diagnosis. Git delivery, Atlassian MCP, Bitbucket and shared Codex authentication remain in place.
+
 # Stackato 3.0.0
 
 ## Atlassian MCP reviews · Unreleased
@@ -14,7 +18,7 @@ Eight managed profiles now use OpenAI Codex. The [model policy](MODELS.md) selec
 
 ## Native Hermes agents
 
-The eight agents now have individual distributions in [agents](../agents/). Hermes installs each distribution in a profile home and starts it by profile name. The same Orchestrator supports interactive requests and Kanban intake. The twelve [shared skills](../skills/) are packaged by role. Machine-specific plugin paths are generated locally. Credentials, sessions and task data stay outside the checkout.
+The eight agents now have individual distributions in the historical agents directory. Hermes installs each distribution in a profile home and starts it by profile name. The same Orchestrator supports interactive requests and Kanban intake. The twelve shared skills are packaged by role. Machine-specific plugin paths are generated locally. Credentials, sessions and task data stay outside the checkout.
 
 The [workflow definitions](../workflows/routes.json) retain direct commands. The new `task` command gives the Orchestrator a choice of workflows based on the requested permissions. Independent review uses the Developer card. A final Orchestrator card follows the specialists and checks evidence before reporting. `stackato progress PROJECT CARD` reads Hermes handoff summaries, active assignments, recent checkpoints and delivery status. Returning for corrections is limited to two rounds. Only an explicitly requested, independently approved commit can be pushed by the delivery workflow.
 

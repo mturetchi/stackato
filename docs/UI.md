@@ -146,14 +146,14 @@ Closing the browser leaves the local service and assigned work running. Reopenin
 Use a Linux graphical session with Node.js 24+, npm, xdg-utils and the [Stackato prerequisites](../README.md#installation-and-additional-repositories). From the checkout, install the agents and current guard, build the web application and install the user-local launcher.
 
 ```bash
-node scripts/install.mjs
 npm ci
+node scripts/install.mjs
 npm run build
 npm run install:desktop
 npm start
 ```
 
-Keep the checkout and Node executable in place. Reinstall the shortcut after moving either. Restart an idle Orchestrator gateway after updating its guard plugin. Rebuild after changing frontend files. For backend development, stop the previous Stackato server when idle, run `npm run serve` in the foreground and open the desktop launcher. The launcher reuses the verified server. The log for a launcher-started server is `~/.local/share/stackato/ui/server.log`.
+Keep the checkout and Node executable in place. Reinstall the shortcut after moving either. Restart an idle BMad gateway after updating its guard plugin. Rebuild after changing frontend files. For backend development, stop the previous Stackato server when idle, run `npm run serve` in the foreground and open the desktop launcher. The launcher reuses the verified server. The log for a launcher-started server is `~/.local/share/stackato/ui/server.log`.
 
 The service binds to `127.0.0.1:41768`. Browser sign-in uses a single-use 90-second ticket and an HttpOnly, same-site cookie valid for seven days. Keep the service local. The UI database under `~/.local/share/stackato/ui` contains preferences, project bindings, request text, authorization state and login hashes. Protect it as private data. Hermes owns transcripts, board assignments and credentials. The bridge uses the installed Hermes runtime and local gateway sessions. Configured providers may receive conversation and project context during inference.
 

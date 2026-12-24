@@ -145,9 +145,9 @@ test('Shared Codex APIs require a live catalog, pin models and pause at quota', 
   const { ws, call, launched } = await fixture(t)
   const { profiles } = await import('../scripts/core.mjs')
   const { settingsFile, definition } = await import('../scripts/models.mjs')
-  const { yaml } = await import('../scripts/agents.mjs')
-  mkdir(join(profiles, 'stackato-developer'))
-  save(settingsFile('developer'), yaml(join(source, 'agents/developer/config.yaml')))
+  const { hostConfig } = await import('../scripts/agents.mjs')
+  mkdir(join(profiles, 'bmad-agent-dev'))
+  save(settingsFile('developer'), hostConfig('developer'))
   const agents = roles.map((role) => ({ role, ready: true, adaptive: true, ...definition(role) }))
   ws.agents = Workspace.prototype.agents.bind(ws)
   ws.run = async (job) => {
@@ -901,11 +901,11 @@ test('Sending hello refreshes managed instructions without changing login, permi
   const { call, ws, launched } = await fixture(t)
   const { profiles, tasks, read } = await import('../scripts/core.mjs')
   const { copyFileSync, writeFileSync } = await import('node:fs')
-  const { agentDir, agentSkills, instructions, pluginDir, yaml, profileStatus } =
+  const { hostConfig, manifestFor, agentSkills, instructions, pluginDir, yaml, profileStatus } =
     await import('../scripts/agents.mjs')
   const { agents } = await import('../packages/core/workspace.mjs')
   const role = 'orchestrator'
-  const name = 'stackato-' + role
+  const name = 'bmad'
   const dir = join(profiles, name)
   const dist = join(root, 'distributions', name)
   const plugin = join(dir, 'plugins/stackato-guard')
@@ -917,14 +917,15 @@ test('Sending hello refreshes managed instructions without changing login, permi
     rmSync(dir, { recursive: true, force: true })
     rmSync(dist, { recursive: true, force: true })
   })
-  const config = yaml(join(agentDir(role), 'config.yaml'))
+  const config = hostConfig(role)
   save(join(dir, 'config.yaml'), config)
-  save(join(dir, 'distribution.yaml'), { ...yaml(join(agentDir(role), 'distribution.yaml')), source: dist })
-  save(join(plugin, 'runtime.json'), { tasks, role, worker: join(source, 'scripts/worker.mjs') })
+  save(join(dir, 'distribution.yaml'), { ...manifestFor(role), source: dist })
+  save(join(plugin, 'runtime.json'), { tasks, role, profile:name,lockId:(await import('../scripts/bmad.mjs')).lockId, worker: join(source, 'scripts/worker.mjs') })
   for (const part of ['plugin.yaml', '__init__.py']) copyFileSync(join(pluginDir, part), join(plugin, part))
   for (const skill of agentSkills(role)) {
     mkdir(join(dir, 'skills', skill))
-    copyFileSync(join(source, 'skills', skill, 'SKILL.md'), join(dir, 'skills', skill, 'SKILL.md'))
+    mkdir(join(dist, 'skills', skill))
+    for(const root of [dir,dist])writeFileSync(join(root, 'skills', skill, 'SKILL.md'), 'Fixture')
   }
   const old = 'Previously installed instructions'
   for (const file of [active, baseline]) writeFileSync(file, old)

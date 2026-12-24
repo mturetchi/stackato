@@ -47,7 +47,7 @@ assert 'synthetic-grant' not in json.dumps(rows) and 'synthetic-refresh' not in 
 with tempfile.TemporaryDirectory() as folder:
     home=Path(folder)
     root=home/".hermes"
-    for profile in ["default","default"]+["stackato-"+a.name for a in sorted((adapter.parents[2]/"agents").iterdir())]:
+    for profile in ["default","default"]+list(json.loads((adapter.parents[2]/"bmad/hosts.json").read_text()).values()):
         target=root if profile=="default" else root/"profiles"/profile
         target.mkdir(parents=True,exist_ok=True)
         env=dict(HOME=folder,HERMES_HOME=str(target),PATH=os.environ["PATH"],HERMES_PROFILE=profile,

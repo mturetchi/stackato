@@ -116,7 +116,8 @@ async def run(data):
         if action == "create":
             snapshot = await client.rpc("session.create", source="gui", request_id=data["id"],
                 **{k:data[k] for k in ("provider","model","reasoning") if data.get(k)},
-                toolsets=["stackato"], client={"name":"stackato","kind":"webapp"})
+                toolsets=["stackato","skills"], skills=[os.environ["HERMES_PROFILE"]],
+                client={"name":"stackato","kind":"webapp"})
             send("done", session=snapshot["session_id"])
             return
         sid=data["session"]

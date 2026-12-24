@@ -28,10 +28,12 @@ def authorize(conn, data, info, state):
     ).fetchone()
     handoff = state.get("handoff") or {}
     if (not task or task.created_by != "stackato" or task.workspace_path != data["workspace"]
-            or task.assignee not in (("stackato-reviewer", "stackato-qa") if info.get("pilot") else ("stackato-reviewer",))
+            or task.assignee not in (("bmad-code-review", "bmad-tea") if info.get("pilot") else ("bmad-code-review",))
             or task.status not in ("blocked", "triage")
             or task.current_run_id or task.claim_lock or not latest or latest["id"] != run
-            or latest["profile"] != task.assignee or latest["outcome"] != "blocked"
+            or latest["profile"] not in (task.assignee, {"bmad-code-review": "stackato-reviewer",
+                                                        "bmad-tea": "stackato-qa"}.get(task.assignee))
+            or latest["outcome"] != "blocked"
             or info["workspace"] != task.workspace_path or info["cards"][card] != "developer"
             or not info["write"] or bool(info.get("push")) != data["push"]
             or handoff.get("card") != card or handoff["fingerprint"] != data["fingerprint"]
@@ -65,7 +67,7 @@ def authorize(conn, data, info, state):
                 or local.get("card") != card or local.get("fingerprint") != state["fingerprint"]
                 or handoff.get("role") != "local" or handoff.get("run") != "local-" + commit
                 or info.get("push") or info.get("pilot") or info["mode"] != "worktree"
-                or task.assignee != "stackato-reviewer" or data.get("recovery")
+                or task.assignee != "bmad-code-review" or data.get("recovery")
                 or kb._landing_status_after_parents(conn, card) != "ready"):
             raise ValueError("Invalid local review handoff")
         def git(*args):
@@ -90,7 +92,7 @@ def authorize(conn, data, info, state):
     # claim. Move owner, model and phase together, with Hermes parent gating.
     landing = kb._landing_status_after_parents(conn, card)
     conn.execute("""
-        UPDATE tasks SET status=?, assignee='stackato-developer', model_override=?,
+        UPDATE tasks SET status=?, assignee='bmad-agent-dev', model_override=?,
             provider_override=?, reasoning_effort=?, consecutive_failures=0,
             last_failure_error=NULL, scheduled_until=NULL
         WHERE id=?
@@ -110,7 +112,7 @@ def authorize(conn, data, info, state):
                    f"from run {run} and its comments in this checkout. Rerun checks and request fresh "
                    "independent review. Existing delivery permissions are unchanged."
                    + (" Read context.recovery and run the mandatory recovery check." if recovery else ""))
-    kb._append_event(conn, card, "assigned", {"from": task.assignee, "assignee": "stackato-developer"})
+    kb._append_event(conn, card, "assigned", {"from": task.assignee, "assignee": "bmad-agent-dev"})
     kb._append_event(conn, card, "rework_authorized", rework, run_id=run)
     state["rework"] = dict(**rework, findings=latest["summary"])
     state["results"] = {}

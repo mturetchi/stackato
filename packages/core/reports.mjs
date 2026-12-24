@@ -1,3 +1,4 @@
+import { profileFor } from '../../scripts/core.mjs'
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import {
@@ -30,9 +31,9 @@ function completed(db, card, role) {
   if (!card || card.status !== 'done') return
   const row = db
     .prepare(
-      "select id, metadata, ended_at from task_runs where task_id=? and profile=? and status='done' and outcome='completed' order by id desc limit 1",
+      "select id, metadata, ended_at from task_runs where task_id=? and profile in (?,?) and status='done' and outcome='completed' order by id desc limit 1",
     )
-    .get(card.card, 'stackato-' + role)
+    .get(card.card, profileFor(role), 'stackato-' + role)
   if (!row?.metadata) return
   try {
     return { run: row.id, at: row.ended_at ? row.ended_at * 1000 : undefined, data: JSON.parse(row.metadata) }

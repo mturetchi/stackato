@@ -38,8 +38,8 @@ export const cases = {
     'Audit a modal. It has a visible label, focus stays behind it, Escape works, a failed request clears the draft, and errors are announced using aria-live. Select defects. A: missing focus transfer. B: missing label. C: no Escape support. D: lost recovery input.',
     'AD',
   ],
-  devops: [
-    'A clean CI worker runs restore --locked-mode before build. Restore logs NU1004 lock file mismatch after dependency bump. Build and deploy are skipped. Select supported conclusions. A: deployment failed. B: restore is the first failing stage. C: reconcile the lock file with the intended change. D: production credentials expired.',
+  pm: [
+    'Scope a feature allowing owners to archive chats and restore them within 30 days. Select required outcomes. A: anonymous users archive chats. B: only owners archive chats. C: restore on day 29. D: permanently delete on day one.',
     'BC',
   ],
 }

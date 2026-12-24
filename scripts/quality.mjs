@@ -1,4 +1,5 @@
 // Evidence is scoped to a single card, native run and exact candidate.
+import { profileFor } from './core.mjs'
 import { createHash } from 'node:crypto'
 import { git } from './core.mjs'
 import { checkout } from './repository.mjs'
@@ -371,7 +372,7 @@ export function assess(info, state, actor, data, limit) {
         ? 'kanban_block with kind needs_input, remaining IDs and reproductions. One more round requires user consent.'
         : next === 'approve'
           ? 'kanban_complete with verdict approve and independent evidence for business, documentation, implementation and consumers.'
-          : 'kanban_request_review with reviewer=stackato-' + next + ' and a concise summary of the handoff.',
+          : 'kanban_request_review with reviewer=' + profileFor(next) + ' and a concise summary of the handoff.',
   }
 }
 export function assessment(state, actor) {
