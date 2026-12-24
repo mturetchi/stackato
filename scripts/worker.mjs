@@ -1,5 +1,5 @@
 import {modelFor,pinModel} from './models.mjs'
-import {reportFor,reviewHandoff,validateReassessment} from '../packages/core/reports.mjs'
+import {reportFor,reviewHandoff,validateReassessment,validateCoverage} from '../packages/core/reports.mjs'
 import {homedir} from 'node:os'
 // Invoked only by the profile plugin with a verified live actor, never by the model.
 import {readFileSync,realpathSync,lstatSync} from 'node:fs'
@@ -22,7 +22,7 @@ function transition(info,state,actor,name,args){
         if(!['qa','reviewer','architect','analyst','developer'].includes(draft.next)||args.reviewer!=='stackato-'+draft.next)
           throw Error('Follow the assessment decision: '+draft.next)
         if(['qa','reviewer'].includes(draft.next)) gate(info,state,actor)
-        if(role==='developer'&&info.push&&git(checkout(info),'rev-parse','HEAD')===info.head)
+        if(role==='developer'&&!draft.question&&info.push&&git(checkout(info),'rev-parse','HEAD')===info.head)
           throw Error('Commit the requested changes before delivery review.')
         const why=state.corrections||draft.next==='architect'?'Repeated review failures':''
         pinModel(info,card,modelFor(info,draft.next,why),run)
@@ -74,6 +74,7 @@ function transition(info,state,actor,name,args){
     safeText(evidence[key])
   }
   if(info.comparison){
+    validateCoverage(info.comparison,evidence.verdict)
     if(evidence.revision!==info.head||evidence.base!==info.baseline||evidence.comparison_sha256!==info.comparison.sha256||evidence.fingerprint!==state.fingerprint)
       throw Error('Use context revision, baseline, comparison.sha256 and fingerprint as revision, base, comparison_sha256 and fingerprint.')
     if(!Array.isArray(evidence.findings)||(evidence.verdict==='changes-required'&&!evidence.findings.length))
@@ -86,7 +87,7 @@ function transition(info,state,actor,name,args){
     }
   }
   delete state.pending
-  if(evidence.verdict==='changes-required'&&!info.write) return
+  if(!info.write && (evidence.verdict==='changes-required'||(info.comparison?.excluded?.length&&evidence.verdict==='incomplete'))) return
   if(evidence.verdict!=='approve') throw Error('Request changes or block missing evidence.')
   if(info.write&&(state.handoff?.card!==card||state.handoff.run===run||
       state.handoff.fingerprint!==state.fingerprint)) throw Error('Missing independent handoff for this candidate.')

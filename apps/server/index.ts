@@ -253,7 +253,7 @@ export function app(workspace: Workspace, port = 41768) {
   })
   api.post('/api/tasks/:id/confirm', async (req) => {
     const d = dto.decision.parse(req.body)
-    return ws.confirm(dto.id.parse(params(req).id), d.allow, d.push, d.autoPush)
+    return ws.confirm(dto.id.parse(params(req).id), d.allow, d.push, d.autoPush, d.prSource)
   })
   api.post('/api/tasks/:id/publish', async (req) => {
     return ws.run('publish', { key: key.parse(params(req).id), ...dto.publication.parse(req.body) })

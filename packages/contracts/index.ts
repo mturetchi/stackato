@@ -35,7 +35,12 @@ export const comment = z
   .object({ finding: z.string().regex(/^[a-f0-9]{64}$/), confirm: z.literal(true) })
   .strict()
 export const decision = z
-  .object({ allow: z.boolean(), push: z.boolean().default(false), autoPush: z.literal(true).optional() })
+  .object({
+    allow: z.boolean(),
+    push: z.boolean().default(false),
+    autoPush: z.literal(true).optional(),
+    prSource: z.string().max(255).optional(),
+  })
   .strict()
 export const publication = z
   .object({
@@ -251,6 +256,7 @@ export type Review = {
 }
 export type Quality = {
   deep: boolean
+  fromReview?: boolean
   locked: boolean
   approved?: { at: string; rationale: string }
   risks: string[]
@@ -279,6 +285,7 @@ export type Quality = {
     impact?: string
     adversarial?: string
     recommendation?: string
+    question?: string
     blockers?: string[]
     checks?: { name: string; selected: number }[]
     evidence?: { id: string; proof: string }[]
@@ -338,6 +345,7 @@ export type Detail = {
     bytes?: number
     sha256: string
     files: number
+    excluded?: string[]
   }
   needsComparison?: boolean
   models?: ModelRun[]
@@ -378,11 +386,12 @@ export type RequestRow = {
   requested: number
   plan: {
     chatModel?: ModelSettings & { reason: string }
-    fix?: { head: string; source: string; count: number; target: { prId: number } }
+    fix?: { head: string; source: string; sameBranch?: true; count: number; target: { prId: number } }
     target?: { prId: number }
     suggested: string
     write: boolean
     push: boolean
+    reviewFix?: boolean
     autoPush?: true
     head: string
     roles: string[]

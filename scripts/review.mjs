@@ -297,6 +297,31 @@ export function reviewSnapshot(
       .split('\0')
       .filter(Boolean)
       .sort()
+    // An exported addition is tracked at the PR head but absent from the base
+    // index. Make ignored additions visible to ordinary git diff in this copy.
+    const paths = new Set(expected)
+    const ignored = git(info.workspace, 'ls-files', '--others', '--ignored', '--exclude-standard', '-z')
+      .split('\0')
+      .filter((file) => paths.has(file))
+    if (ignored.length)
+      execFileSync(
+        'git',
+        [
+          '--literal-pathspecs',
+          '-c',
+          'core.hooksPath=/dev/null',
+          'add',
+          '-N',
+          '-f',
+          '--pathspec-from-file=-',
+          '--pathspec-file-nul',
+        ],
+        {
+          cwd: info.workspace,
+          input: ignored.join('\0') + '\0',
+          stdio: 'pipe',
+        },
+      )
     const actual = [
       git(info.workspace, 'diff', '--no-renames', '--name-only', '-z', '--'),
       git(info.workspace, 'ls-files', '--others', '--exclude-standard', '-z'),
@@ -304,10 +329,20 @@ export function reviewSnapshot(
       .flatMap((s) => s.split('\0'))
       .filter(Boolean)
       .sort()
-    if (!expected.length || JSON.stringify(expected) !== JSON.stringify(actual))
+    const visible = new Set(actual)
+    const missing = expected.filter((file) => !visible.has(file))
+    const extra = actual.filter((file) => !paths.has(file))
+    // Allow a scoped read-only report only for deliberately withheld dotenv files.
+    // Missing code, export-ignore, unexpected paths and empty exports still fail closed.
+    if (
+      extra.length ||
+      (info.reviewRootEnv && missing.includes('.env')) ||
+      missing.some((file) => !/(^|\/)\.env$/i.test(file))
+    )
       throw new ReviewError(
-        'The PR includes changes missing from the filtered workspace. A complete review is unavailable.',
+        `PR snapshot mismatch. ${missing.length} missing and ${extra.length} unexpected paths out of ${expected.length}. Check protected files and Git export rules.`,
       )
+    if (!actual.length) throw new ReviewError('No reviewable changes remain after excluding protected files.')
     // Only provide PR text as untrusted context. Never interpolate it into commands or instructions.
     return {
       ...info,
@@ -322,6 +357,7 @@ export function reviewSnapshot(
         verification: large ? 'mcp-revisions' : 'mcp-diff',
         bytes: large ? bytes : Buffer.byteLength(confirmed.diff),
         files: expected.length,
+        ...(missing.length ? { excluded: missing } : {}),
       },
     }
   } catch (e) {

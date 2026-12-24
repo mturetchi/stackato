@@ -45,13 +45,16 @@ export function assign({
   const input = target
     ? reviewSnapshot(id, repo, target, options)
     : live
-      ? repository(id, repo, remediation?.head ?? head, options)
+      ? repository(id, repo, remediation?.head ?? head, {
+          ...options,
+          prFix: remediation?.sameBranch ? remediation : undefined,
+        })
       : snapshot(id, repo, { ...options, write })
   // The local preview revision is only a launch guard. Intake must see the actual PR head.
   const intent = (target || remediation) && routing ? { ...routing, head: input.head } : routing || undefined
   const info = { ...input, action, request, cards: {}, intent, uiRequest, remediation }
   if (write && input.mode === 'worktree')
-    info.pilot = pilot(id, routing?.suggested || action, request, !!remediation || routing?.reviewFix)
+    info.pilot = pilot(id, routing?.suggested || action, request, !!remediation?.findings?.length)
   if (previous) info.previousReview = attachPreviousReview(info, previous)
   if (!uiRequest) console.log('Workspace:', checkout(info), info.branch || '')
   createFlow(info, options.hold)

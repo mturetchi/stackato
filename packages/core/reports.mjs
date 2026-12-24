@@ -112,10 +112,20 @@ function fileAnchor(info, path) {
     return { path }
   }
 }
+export function validateCoverage(comparison, verdict) {
+  if (comparison?.excluded?.length) {
+    if (!['incomplete', 'changes-required'].includes(verdict))
+      throw Error('Protected files were withheld. Use incomplete or changes-required. Approval is unavailable.')
+  } else if (verdict === 'incomplete') {
+    throw Error('Incomplete is reserved for a review with protected files withheld.')
+  }
+}
+
 export function buildReport(info, state, reviewer, report, dir = receipts) {
   const comparison = info.comparison
   const review = reviewer?.data
-  if (!review || !['changes-required', 'approve'].includes(review.verdict)) return
+  if (!review || !['changes-required', 'approve', 'incomplete'].includes(review.verdict)) return
+  const partial = !!comparison?.excluded?.length
   const aligned = (data) =>
     data?.revision === info.head &&
     data.base === info.baseline &&
@@ -174,7 +184,7 @@ export function buildReport(info, state, reviewer, report, dir = receipts) {
       }
     })
   return {
-    verdict: review.verdict,
+    verdict: partial && review.verdict === 'approve' ? 'incomplete' : review.verdict,
     at: reviewer.at,
     reported: report?.at,
     findings,
@@ -184,7 +194,10 @@ export function buildReport(info, state, reviewer, report, dir = receipts) {
     }),
     current,
     checks: lines(source?.checks ?? review.checks),
-    limits: lines(source?.unverified ?? review.limitations),
+    limits: [
+      ...(partial ? ['Protected .env changes were excluded. Review them separately before approval.'] : []),
+      ...lines(source?.unverified ?? review.limitations),
+    ],
     evidence: ['business', 'documentation', 'implementation', 'consumers']
       .map((key) => ({ key, text: clean(review[key]) }))
       .filter((e) => e.text),

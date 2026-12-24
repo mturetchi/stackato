@@ -174,7 +174,7 @@ function main() {
   if(!request) throw Error(help)
   const routing=action==='task'?intent(id,projects[id],request):null
   const workflow=routing?.suggested||action
-  const selection=options.snapshot||options.working||options['in-place']?null:pilot(id,workflow,request,routing?.reviewFix)
+  const selection=options.snapshot||options.working||options['in-place']?null:pilot(id,workflow,request)
   const stages=[...(routing?['orchestrator']:[]),...pilotStages(flows[workflow],selection)]
   if(routing?.push) options.push=true
   if(routing&&options.push) routing.push=true

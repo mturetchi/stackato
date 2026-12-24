@@ -12,8 +12,9 @@ export function QualityPanel({ quality: q, stale }: { quality: Quality; stale: b
         <Badge status={stale ? 'stale' : q.locked ? 'confirmed' : 'draft'} />
       </div>
       <p>
-        {q.deep ? 'Independent test design' : 'Standard checks'} · {q.criteria.length}{' '}
-        {q.criteria.length === 1 ? 'criterion' : 'criteria'} · {q.risks.join(' · ') || 'Standard risk'}
+        {q.fromReview ? 'Imported review findings' : q.deep ? 'Independent test design' : 'Standard checks'} ·{' '}
+        {q.criteria.length} {q.criteria.length === 1 ? 'criterion' : 'criteria'} ·{' '}
+        {q.risks.join(' · ') || 'Standard risk'}
       </p>
       {q.approved && (
         <p>
@@ -70,7 +71,7 @@ export function QualityPanel({ quality: q, stale }: { quality: Quality; stale: b
             {h.blockers?.length ? (
               <p className="warning">Blocking findings · {h.blockers.join(', ')}</p>
             ) : null}
-            <p>{h.impact || h.recommendation}</p>
+            <p>{h.question || h.impact || h.recommendation}</p>
             <p>{h.adversarial}</p>
             {h.checks?.map((c) => (
               <p key={c.name}>

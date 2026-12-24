@@ -3,6 +3,19 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowUpRight, CheckCircle2, FileWarning, MessageSquareText, Send } from 'lucide-react'
 import { api, Button, Modal, pretty, Stamp, type Detail } from './ui'
 
+export function ReviewCoverage({ pr }: { pr: Detail['comparison'] }) {
+  if (!pr?.excluded?.length) return null
+  return (
+    <div className="warning mt-2 break-words">
+      <strong>
+        Partial review · {pr.files - pr.excluded.length} of {pr.files} files available
+      </strong>
+      <p>Protected files excluded from review · {pr.excluded.join(', ')}</p>
+      <p>Check these changes separately. Stackato cannot approve this PR.</p>
+    </div>
+  )
+}
+
 export function ReviewReport({
   task,
   detail,
@@ -37,7 +50,7 @@ export function ReviewReport({
   const pending = findings.filter((f) => f.eligible && f.anchor && !f.posted && !f.pending)
   const chosen = pending.filter((f) => selection?.includes(f.id))
   const canPost = !!pr && review.current && !detail.stale && complete && !detail.write
-  const approved = review.verdict === 'approve' && !!detail.approval && !detail.stale
+  const approved = !pr?.excluded?.length && review.verdict === 'approve' && !!detail.approval && !detail.stale
   const title =
     detail.stale || status.data?.current === false
       ? 'Review out of date'
@@ -45,7 +58,9 @@ export function ReviewReport({
         ? 'Approved'
         : review.verdict === 'changes-required'
           ? 'Changes required'
-          : 'Approval unverified'
+          : pr?.excluded?.length
+            ? 'Review incomplete'
+            : 'Approval unverified'
   const source = (path: string) => {
     const m = /^(.+):(\d+)/.exec(path)
     if (!pr || !m || m[1].split('/').includes('..')) return <code>{path}</code>
@@ -148,6 +163,7 @@ export function ReviewReport({
           {findings.length} {findings.length === 1 ? 'finding' : 'findings'}
         </span>
       </div>
+      <ReviewCoverage pr={pr} />
       {!!review.reassessment?.length && (
         <div className="review-evidence">
           <details open>

@@ -5,7 +5,7 @@ import { PullRequests } from './PullRequests'
 import type { PullRequest } from '../../../packages/contracts/index'
 import { chatTurns } from './timeline'
 import { useTranscript } from './useTranscript'
-import { ReviewReport } from './Review'
+import { ReviewCoverage, ReviewReport } from './Review'
 import { Delivery } from './Delivery'
 import { canOfferPush } from '../../../packages/contracts/delivery'
 import { createRoot } from 'react-dom/client'
@@ -150,6 +150,7 @@ function Preview({
   settings: () => void
 }) {
   const { plan, stage } = row
+  const source = plan.fix?.sameBranch ? plan.fix.source : undefined
   const comparison = detail?.comparison
   const prFailure = stage === 'review-error' || !!row.retryPr
   const legacyMcpFailure =
@@ -173,7 +174,12 @@ function Preview({
         await api('tasks/' + row.id + (retry ? '/retry' : '/confirm'), {
           ...(retry
             ? { retryPr: row.retryPr }
-            : { allow, push: plan.push && push, ...(!plan.push && allow && push ? { autoPush: true } : {}) }),
+            : {
+                allow,
+                prSource: allow ? source : undefined,
+                push: plan.push && push,
+                ...(!plan.push && allow && push ? { autoPush: true } : {}),
+              }),
         })
         await client.invalidateQueries({ queryKey: ['thread'] })
       } finally {
@@ -185,7 +191,7 @@ function Preview({
   return (
     <div className="box preview">
       <div className="row">
-        <h3>{pretty(plan.suggested)}</h3>
+        <h3>{plan.fix ? 'Fix findings' : pretty(plan.suggested)}</h3>
         <Badge
           status={
             stage === 'confirm' ? 'confirmation required' : prFailure ? 'PR preparation failed' : status
@@ -200,9 +206,16 @@ function Preview({
           Orchestrator · {plan.chatModel.model} · {plan.chatModel.effort} · {plan.chatModel.reason}
         </p>
       )}
-      <p className="my-2">Proposed team · {plan.roles.map(roleName).join(' → ')}</p>
+      <p className="my-2">
+        {row.card ? 'Workflow' : 'Proposed team'} · {plan.roles.map(roleName).join(' → ')}
+      </p>
       <p>
-        {plan.write ? 'New Git worktree · Edits and commits' : 'Read-only investigation'} ·{' '}
+        {source
+          ? 'Isolated checkout · Edits and commits'
+          : plan.write
+            ? 'New Git worktree · Edits and commits'
+            : 'Read-only investigation'}{' '}
+        ·{' '}
         {comparison
           ? 'Atlassian MCP · PR #' +
             comparison.prId +
@@ -219,10 +232,25 @@ function Preview({
               ? 'PR #' + plan.fix.target.prId + ' · ' + plan.fix.source + ' at ' + plan.fix.head.slice(0, 9)
               : plan.head.slice(0, 9)}
       </p>
-      {plan.fix && <p>{plan.fix.count} review findings attached. The original PR branch stays unchanged.</p>}
-      {(plan.autoPush || plan.push) && ['ready', 'launching', 'assigned', 'setup'].includes(stage) && (
-        <p>Automatic push authorized for the task branch after independent approval.</p>
+      {plan.fix && (
+        <p className="break-all">
+          {plan.fix.count} review findings attached.{' '}
+          {source ? (
+            <>
+              Developer commits on <strong>{source}</strong>. Pushing updates PR #{plan.fix.target.prId}.
+            </>
+          ) : (
+            'The original PR branch stays unchanged.'
+          )}
+        </p>
       )}
+      {(plan.autoPush || plan.push) && ['ready', 'launching', 'assigned', 'setup'].includes(stage) && (
+        <p>
+          Automatic push authorized for {source ? 'origin/' + source : 'the task branch'} after independent
+          approval.
+        </p>
+      )}
+      <ReviewCoverage pr={comparison} />
       {comparison?.verification === 'mcp-revisions' && (
         <p>
           Large PR · Revisions verified through Atlassian MCP · Git diff{' '}
@@ -244,7 +272,14 @@ function Preview({
           {(plan.push || (plan.write && canOfferPush(row.text))) && (
             <label className="flex items-center gap-2 mt-3">
               <input type="checkbox" checked={push} onChange={(e) => setPush(e.target.checked)} />
-              Allow push to origin automatically after independent approval (separate task branch)
+              {source ? (
+                <span className="break-all">
+                  Automatically update PR #{plan.fix?.target.prId} on <strong>origin/{source}</strong> after
+                  independent approval
+                </span>
+              ) : (
+                'Allow push to origin automatically after independent approval (separate task branch)'
+              )}
             </label>
           )}
           <div className="flex gap-2 mt-4">
@@ -280,7 +315,10 @@ function Preview({
           <p className="warning mt-2">
             {legacyMcpFailure
               ? 'Atlassian MCP could not load the PR. Retry first. If the problem persists, check the connection in Settings.'
-              : row.error}
+              : row.error ===
+                  'The PR includes changes missing from the filtered workspace. A complete review is unavailable.'
+                ? 'The previous snapshot was incomplete. Retry to rebuild it with the current project rules for tracked configuration and ignored files.'
+                : row.error}
           </p>
         )
       )}
@@ -611,13 +649,8 @@ function App({ prefs }: { prefs: any }) {
                     id={r && 'request-' + r.id}
                     key={r?.id ?? 'transcript-' + index}
                   >
-                    {messages.map((m, i) => (
-                      <div key={i} className={'message ' + m.role}>
-                        {m.role === 'assistant' && (
-                          <h3>
-                            <Glyph name="orchestrator" small /> Orchestrator
-                          </h3>
-                        )}
+                    {messages.map((m, i) => {
+                      const body = (
                         <Markdown
                           skipHtml
                           components={{
@@ -634,16 +667,41 @@ function App({ prefs }: { prefs: any }) {
                         >
                           {m.text}
                         </Markdown>
-                        <Stamp at={m.at} />
-                      </div>
-                    ))}
+                      )
+                      return (
+                        <div key={i} className={'message ' + m.role}>
+                          {m.role === 'assistant' && (
+                            <h3>
+                              <Glyph name="orchestrator" small /> Orchestrator
+                            </h3>
+                          )}
+                          {m.role === 'assistant' &&
+                          (r?.stage === 'review-error' ||
+                            r?.retryPr ||
+                            r?.plan.fix ||
+                            (r?.plan.target && r.card)) ? (
+                            <details>
+                              <summary>
+                                {r?.plan.fix
+                                  ? 'Original reply before confirmation'
+                                  : 'Original reply before scheduling'}
+                              </summary>
+                              {body}
+                            </details>
+                          ) : (
+                            body
+                          )}
+                          <Stamp at={m.at} />
+                        </div>
+                      )
+                    })}
                     {r?.active === 1 && (
                       <div className="message assistant">
                         <h3>
                           <LoaderCircle className="spin" />{' '}
                           {data.tool ? 'Coordinating agents' : 'Orchestrator'}
                         </h3>
-                        {data.stream}
+                        {r.plan.fix ? 'Preparing confirmation…' : data.stream}
                       </div>
                     )}
                     {r && !result?.review && (
@@ -719,7 +777,8 @@ function App({ prefs }: { prefs: any }) {
             )}
             {preview && (preview.write || preview.target || mode === 'task') && (
               <div className="px-4 pt-3 text-xs leading-5 opacity-80">
-                {pretty(preview.suggested)} · {preview.write ? 'Edits and commits' : 'Read only'}
+                {preview.reviewFix ? 'Fix findings' : pretty(preview.suggested)} ·{' '}
+                {preview.write ? 'Edits and commits' : 'Read only'}
                 {preview.target && ' · Atlassian MCP · PR #' + preview.target.prId + ' · Latest revision'}
                 {preview.push ? ' · Reviewed push' : ''}
                 {preview.write ? ' · Confirmation required' : ''}
