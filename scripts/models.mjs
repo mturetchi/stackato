@@ -115,27 +115,30 @@ export function modelFor(info, role, escalation = '') {
   return selectModel(info, role, settings, escalation)
 }
 
-export function pinModel(info, card, selection, run) {
+export function runKanbanAdapter(script, payload) {
   const env = { ...process.env }
   for (const k of Object.keys(env)) if (/^HERMES_(KANBAN_|PROFILE|HOME)/.test(k)) delete env[k]
   const opts = { env, cwd: home, encoding: 'utf8', timeout: 30000 }
   const [python, ...args] = JSON.parse(execFileSync('hermes', ['--print-runtime-command'], opts))
   const bootstrap = args.pop()
   if (!bootstrap.includes('runpy.run_module(')) throw Error('Unsupported Hermes runtime.')
-  const input = JSON.stringify({
-    ...selection,
-    card,
-    run,
-    previous: info.models?.[card],
-    board: board(info.id),
-    workspace: info.workspace,
-  })
   const cmd = bootstrap.split('runpy.run_module(')[0] + "runpy.run_path(sys.argv[1],run_name='__main__')"
+  execFileSync(python, [...args, cmd, join(source, 'scripts', script)], {
+    ...opts,
+    input: JSON.stringify(payload),
+    stdio: 'pipe',
+  })
+}
+
+export function pinModel(info, card, selection, run) {
   try {
-    execFileSync(python, [...args, cmd, join(source, 'scripts/kanban-model.py')], {
-      ...opts,
-      input,
-      stdio: 'pipe',
+    runKanbanAdapter('kanban-model.py', {
+      ...selection,
+      card,
+      run,
+      previous: info.models?.[card],
+      board: board(info.id),
+      workspace: info.workspace,
     })
   } catch {
     throw Error('Hermes refused the model change. Inspect card overrides and the current claim.')

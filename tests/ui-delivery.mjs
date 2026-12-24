@@ -47,6 +47,31 @@ if (op === 'start') {
   console.log(JSON.stringify({ root: head.cards[0].card, branch: head.branch }))
 } else {
   const path = 'tasks/hermes-style~' + card
+  if (op === 'rework' || op === 'triage') {
+    const blocked = await call(path)
+    assert.equal(blocked.corrections, op === 'triage' ? 3 : 2)
+    assert.equal(blocked.cards.find((c) => c.card === card).status, op === 'triage' ? 'triage' : 'blocked')
+    assert.equal(blocked.rework.key, 'hermes-style~' + card)
+    const { run, fingerprint } = blocked.rework
+    const grant = { run, fingerprint, push: true, confirm: true }
+    for (const change of [
+      { run: run - 1 },
+      { fingerprint: '0'.repeat(64) },
+      { confirm: false },
+      { push: false },
+    ])
+      await call(path + '/rework', { ...grant, ...change }, 400)
+    await call(path + '/rework', grant)
+    await call(path + '/rework', grant, 400)
+    const queued = await call(path)
+    assert.equal(queued.corrections, blocked.corrections + 1)
+    assert(queued.models.find((m) => m.run === run && m.outcome === 'blocked').authorizedAt)
+    assert.equal(queued.rework, undefined)
+    assert.equal(queued.branch, blocked.branch)
+    assert.deepEqual(queued.results, {})
+    assert.equal(queued.cards.find((c) => c.card === card).role, 'developer')
+    assert.equal(queued.cards.find((c) => c.card === card).status, 'ready')
+  }
   if (op === 'resume') {
     await call(path + '/resume', { text: 'Proceed.' }, 400)
     await call(path + '/resume', { text: 'Proceed with the synthetic fix.', allowWrite: true, push: true })

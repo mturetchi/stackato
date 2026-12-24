@@ -10,6 +10,12 @@ import { readPullRequest, listPullRequests } from '../packages/hermes-client/atl
 export const hasPullRequest = (text) => /bitbucket\.org\/[^\s]*pull-requests\//i.test(text)
 const normalized = (text) => (text ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 const prName = /\b(?:pr|pull[ -]request)(?:-?ul)?\b/
+export const chooseReviewTarget =
+  'Choose a pull request or paste its Bitbucket link to review the latest revision.'
+// These labels identify a different kind of object. Keep bare #numbers
+// ambiguous so that "PR #40 and #41" still requires a single selection.
+const relatedNumber =
+  /\b(?:pipeline|build|job|run|issue|ticket|comment|finding|comentariul|observatia)(?:-?ul)?\s*#\s*\d+\b/g
 const local = /\b(?:local(?:ly|e|a)?|working tree|worktree|uncommitted|staged|checkout)\b/
 const findings = /\b(?:findings?|observations?|feedback|review comments?|observati\w*|constatari\w*)\b/
 
@@ -36,17 +42,17 @@ export function resolveReview(repo, text, previous) {
   const numbers = new Set(
     Array.from(s.matchAll(/\b(?:pr|pull[ -]request)(?:-?ul)?\s*#?\s*(\d+)\b/g), (m) => Number(m[1])),
   )
-  const select = 'Choose a pull request or paste its Bitbucket link to review the latest revision.'
-  if (numbers.size > 1 || [...s.matchAll(/#(\d+)\b/g)].some((m) => !numbers.has(Number(m[1]))))
-    throw Error(select)
+  const references = s.replace(relatedNumber, '')
+  if (numbers.size > 1 || [...references.matchAll(/#\s*(\d+)\b/g)].some((m) => !numbers.has(Number(m[1]))))
+    throw Error(chooseReviewTarget)
   let target
   if (numbers.size) {
     const [prId] = numbers
-    if (!Number.isSafeInteger(prId) || prId < 1) throw Error(select)
+    if (!Number.isSafeInteger(prId) || prId < 1) throw Error(chooseReviewTarget)
     target = { ...bitbucketOrigin(repo), prId }
   } else {
     if (previous.length !== 1 || /\b(?:other|different|another pr|alt|altul)\b|\b[a-z]+-\d+\b/.test(s))
-      throw Error(select)
+      throw Error(chooseReviewTarget)
     target = previous[0]
   }
   const resolved = text + '\n' + reviewUrl(target)

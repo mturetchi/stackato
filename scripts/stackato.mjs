@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import {targetFor} from './review.mjs'
+import {pilot,stages as pilotStages} from './quality-policy.mjs'
 import {effective} from './models.mjs'
 import {assign,assignment,resume,dispatchBoard} from '../packages/core/assignments.mjs'
 import { parseArgs } from 'node:util'
@@ -172,7 +173,9 @@ function main() {
     'verify-change':'Verify the candidate against registered checks.'})[action]
   if(!request) throw Error(help)
   const routing=action==='task'?intent(id,projects[id],request):null
-  const stages=routing?['orchestrator',...flows[routing.suggested]]:flows[action]
+  const workflow=routing?.suggested||action
+  const selection=options.snapshot||options.working||options['in-place']?null:pilot(id,workflow,request,routing?.reviewFix)
+  const stages=[...(routing?['orchestrator']:[]),...pilotStages(flows[workflow],selection)]
   if(routing?.push) options.push=true
   if(routing&&options.push) routing.push=true
   if(routing) console.log('Suggested workflow:',routing.suggested,'· final report by orchestrator')
@@ -184,7 +187,7 @@ function main() {
   if(options.base&&write) throw Error('Use --base for comparison, not implementation.')
   const head=resolveRevision(repo,'HEAD')
   const base=options.base?resolveRevision(repo,options.base):head
-  console.log(id,'→',board(id),'→',stages.join(' → '),write?'→ reviewer':'· read-only')
+  console.log(id,'→',board(id),'→',stages.join(' → '),write?(selection?.deep?'→ qa → reviewer':'→ reviewer'):'· read-only')
   if(routing) console.log('Permitted workflows:',routing.allowed.join(', '))
   const target=targetFor(repo,request)
   if(target) console.log('Atlassian MCP · PR #'+target.prId+' · Git comparison verified at launch')

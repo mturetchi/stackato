@@ -15,6 +15,7 @@
     "test:browser": "node tests/browser-smoke.mjs && node tests/conversation-smoke.mjs",
     "test:gateway": "node tests/gateway-smoke.mjs",
     "test:integration": "STACKATO_UI_INTEGRATION=1 python3 tests/hermes_integration.py",
+    "test:quality": "STACKATO_QUALITY_ONLY=1 python3 tests/hermes_integration.py",
     "benchmark": "node scripts/benchmark.mjs",
     "test:auth": "python3 tests/codex-auth.py"
   },

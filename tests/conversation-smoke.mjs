@@ -108,6 +108,35 @@ try {
   const projectButton = (name) => page.locator('.sidebar').getByRole('button', { name, exact: true })
   await projectButton('Vivai VA').click()
   assert.equal(await page.getByLabel('Remove pull request').count(), 0)
+  await page.route('**/api/projects/vivai-va/quality', (route) =>
+    route.fulfill({
+      json: {
+        pilots: 2,
+        approved: 2,
+        firstPass: 1,
+        meanSeconds: 360,
+        rounds: 3,
+        fixed: 1,
+        reworkFixes: 1,
+        regressions: 1,
+        missed: 0,
+        disputed: 0,
+        total: 1,
+        corrections: 1,
+        reopened: 0,
+        tokens: 16000,
+        perFix: 16000,
+        missing: 0,
+        roles: [],
+        legacyRuns: 0,
+        unavailable: 0,
+      },
+    }),
+  )
+  await projectButton('Agents').click()
+  await page.getByText('Vivai VA · Engineering quality').waitFor()
+  await page.getByText('50%', { exact: true }).waitFor()
+  await projectButton('Chat').click()
   let access = false
   let attempts = 0
   await page.route('**/api/projects/vivai-va/pull-requests*', (route) =>
@@ -597,19 +626,172 @@ try {
   await steps.nth(1).getByText('Reproduction').waitFor()
   await page.locator('.agent-timeline').screenshot({ path: '/tmp/stackato-rounds.png' })
   console.log('Per-run roles, review handoffs, reasons and reviewer comments passed.')
+  const priorRun = ws.run
+  const grants = []
+  let triage = false
+  let localFix = false
+  ws.run = async (job, data) => {
+    if (job === 'rework') {
+      grants.push(data)
+      return { ok: true }
+    }
+    const result = await priorRun(job, data)
+    if (job !== 'details') return result
+    const card = result.cards[0]
+    return {
+      ...result,
+      write: true,
+      push: false,
+      corrections: triage ? 3 : 2,
+      quality: {
+        deep: true,
+        locked: true,
+        risks: ['Recovery'],
+        criteria: [
+          { id: 'AC1', rule: 'One active timer', probe: 'Simulate a lost response.', source: 'Request' },
+        ],
+        comparison: { before: '12345678', current: 'abcdefgh', incremental: true, files: ['example.cs'] },
+        history: [],
+        findings: [
+          {
+            id: 'F1',
+            title: 'Duplicate timer',
+            status: 'open',
+            severity: 'high',
+            origin: 'regression',
+            criterion: 'AC1',
+            location: 'example.cs:1',
+            proof: 'Two timers exist.',
+          },
+        ],
+      },
+      rework: {
+        key: card.id,
+        run: triage ? 6 : 4,
+        fingerprint: 'c'.repeat(64),
+        localReview: localFix
+          ? { commit: 'f'.repeat(40), base: 'd'.repeat(40), summary: 'Repaired the session match.' }
+          : undefined,
+        recovery:
+          triage && !localFix
+            ? {
+                digest: 'a'.repeat(64),
+                expected: 9,
+                scope: ['Recheck timeout recovery.'],
+                commit: 'd'.repeat(40),
+              }
+            : undefined,
+      },
+      cards: [
+        {
+          ...card,
+          role: 'reviewer',
+          status: triage ? 'triage' : 'blocked',
+          result: 'F1 remains after two corrections.',
+        },
+      ],
+    }
+  }
+  await page.reload()
+  const grant = page.getByRole('button', { name: 'Authorize one more round' })
+  await grant.waitFor()
+  await page.getByText('Reviewer’s reason').click()
+  await page.getByText('F1 remains after two corrections.').first().waitFor()
+  assert.equal(grants.length, 0)
+  await grant.click()
+  await page.getByText('Developer queued for one more round.').waitFor()
+  assert.equal(grants.length, 1)
+  assert.deepEqual(grants[0], {
+    key: 'feed-monitor~t_browser',
+    run: 4,
+    confirm: true,
+    push: false,
+    fingerprint: 'c'.repeat(64),
+  })
+  triage = true
+  await page.reload()
+  await page.getByText('Decision needed').first().waitFor()
+  await page.getByText('Focused recovery after 3 rounds').waitFor()
+  await page.getByText('Recheck timeout recovery.').waitFor()
+  const focused = page.getByRole('button', { name: 'Authorize focused recovery' })
+  await focused.waitFor()
+  await page.getByRole('button', { name: 'View assignment' }).last().click()
+  await page.getByText('Changes & review').first().waitFor()
+  await page.getByText('Rules and test scenarios').click()
+  await page.getByText('AC1 · One active timer').waitFor()
+  await page.getByText('Two timers exist.').waitFor()
+  assert((await page.locator('.quality .row').boundingBox()).height < 100)
+  await focused.click()
+  await page.getByText('Developer queued for one more round.').waitFor()
+  assert.equal(grants.length, 2)
+  assert.equal(grants[1].run, 6)
+  assert.equal(grants[1].recoveryDigest, 'a'.repeat(64))
+  localFix = true
+  await page.reload()
+  await page.getByText('Repaired the session match.').waitFor()
+  assert.equal(await grant.count(), 0)
+  await page.getByRole('button', { name: 'Review local fix' }).click()
+  await page.getByText('Independent review queued.').waitFor()
+  assert.equal(grants[2].reviewCommit, 'f'.repeat(40))
+  assert.equal(grants[2].push, false)
+  const publishes = []
+  const commit = 'e'.repeat(40)
+  ws.run = async (job, data) => {
+    if (job === 'publish') {
+      publishes.push(data)
+      return { status: 'pushed' }
+    }
+    const result = await priorRun(job, data)
+    if (job !== 'details') return result
+    return {
+      ...result,
+      write: true,
+      push: false,
+      stale: false,
+      approval: { commit },
+      comparison: undefined,
+      review: { verdict: 'approve', findings: [], checks: [], limits: [], evidence: [], at },
+      cards: result.cards.map((c) => ({ ...c, status: 'done' })),
+      commits: ['eeeeeeee Repair fixture'],
+      deliveryPlan: publishes.length
+        ? undefined
+        : {
+            commit,
+            branch: 'codex/example',
+            base: 'b'.repeat(40),
+            count: 1,
+            digest: 'a'.repeat(64),
+            pr: { id: 227, source: 'example', url: 'https://bitbucket.org/fixture/test/pull-requests/227' },
+          },
+      delivery: publishes.length ? { status: 'pushed', commit, branch: 'example' } : undefined,
+    }
+  }
+  await page.reload()
+  await page.getByRole('button', { name: 'Push separate branch' }).click()
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  assert.equal(publishes.length, 0)
+  await page.getByRole('button', { name: 'Update PR #227' }).click()
+  await page.getByRole('button', { name: 'Confirm push' }).click()
+  await page.getByText('Pushed to origin/example').waitFor()
+  assert.equal(publishes.length, 1)
+  assert.equal(publishes[0].destination, 'pr')
+  assert.equal(publishes[0].digest, 'a'.repeat(64))
+  ws.run = priorRun
+  console.log('Explicit single-round authorization from a blocked review passed.')
   // A failed re-review must not borrow an older card, report or activity panel.
   const yesterday = Date.now() - 86400000
   const today = Date.now()
   const url = 'https://bitbucket.org/fixture/test/pull-requests/226'
   const plan = { suggested: 'review-change', roles: ['orchestrator', 'reviewer'], target: { prId: 226 } }
   const latest = crypto.randomUUID()
+  let recovered = false
   await page.route('**/api/conversations/' + saved.id, (route) =>
     route.fulfill({
       json: {
         messages: [
           { role: 'user', text: 'Review the PR', at: yesterday + 10 },
           { role: 'assistant', text: 'Original review', at: yesterday + 20 },
-          { role: 'user', text: 'Review again\n' + url, at: today + 10 },
+          { role: 'user', text: recovered ? 'Review again' : 'Review again\n' + url, at: today + 10 },
           { role: 'assistant', text: 'Scheduling is unconfirmed', at: today + 20 },
         ],
         requests: [
@@ -625,9 +807,12 @@ try {
             id: latest,
             at: today,
             text: 'Review again',
-            stage: 'review-error',
-            plan,
-            error: 'Atlassian MCP · Connect Atlassian in Settings, complete browser consent and retry.',
+            stage: recovered ? 'failed' : 'review-error',
+            retryPr: recovered ? 226 : undefined,
+            plan: recovered ? { ...plan, target: undefined } : plan,
+            error: recovered
+              ? 'Choose a pull request or paste its Bitbucket link to review the latest revision.'
+              : 'Atlassian MCP · Connect Atlassian in Settings, complete browser consent and retry.',
           },
         ],
         stream: '',
@@ -642,13 +827,31 @@ try {
   assert.equal(await review.count(), 0)
   assert.equal(await page.getByText('Current workflow').count(), 0)
   let retryCount = 0
+  let retryBody
   await page.route('**/api/tasks/' + latest + '/retry', (route) => {
     retryCount++
+    retryBody = route.request().postDataJSON()
     return route.fulfill({ json: {} })
   })
   await turns.last().getByRole('button', { name: 'Retry' }).click()
   await turns.last().getByRole('button', { name: 'Retry', disabled: false }).waitFor()
   assert.equal(retryCount, 1)
+  assert.deepEqual(retryBody, {})
+  recovered = true
+  await page.reload()
+  const retryReview = turns.last().getByRole('button', { name: 'Retry review of PR #226' })
+  await retryReview.waitFor()
+  assert.equal(
+    await turns
+      .last()
+      .getByText(/Choose a pull request/)
+      .count(),
+    0,
+  )
+  await retryReview.click()
+  await turns.last().getByRole('button', { name: 'Retry review of PR #226', disabled: false }).waitFor()
+  assert.deepEqual(retryBody, { retryPr: 226 })
+  assert.equal(retryCount, 2)
   assert.deepEqual(errors, [])
   console.log('Streaming, reload, separate push consent and follow-up passed.')
 } finally {

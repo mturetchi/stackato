@@ -221,6 +221,11 @@ export function app(workspace: Workspace, port = 41768) {
     return ws.run('pullRequests', { id, page })
   })
   api.get('/api/projects/:id/tasks', async (req) => cards(params(req).id))
+  api.get('/api/projects/:id/quality', async (req) => {
+    const { id } = params(req)
+    project(id)
+    return ws.run('quality', { id })
+  })
   api.post('/api/projects/:id/preview', async (req) => {
     const { text, conversation, mode } = dto.preview.parse(req.body)
     return ws.prepare(params(req).id, text, conversation, mode).preview
@@ -248,11 +253,35 @@ export function app(workspace: Workspace, port = 41768) {
   })
   api.post('/api/tasks/:id/confirm', async (req) => {
     const d = dto.decision.parse(req.body)
-    return ws.confirm(dto.id.parse(params(req).id), d.allow, d.push)
+    return ws.confirm(dto.id.parse(params(req).id), d.allow, d.push, d.autoPush)
+  })
+  api.post('/api/tasks/:id/publish', async (req) => {
+    return ws.run('publish', { key: key.parse(params(req).id), ...dto.publication.parse(req.body) })
   })
   api.post('/api/tasks/:id/retry', async (req) => {
-    await ws.schedule(dto.id.parse(params(req).id))
+    const { retryPr } = dto.retry.parse(req.body ?? {})
+    await ws.retry(dto.id.parse(params(req).id), retryPr)
     return { ok: true }
+  })
+  api.post('/api/tasks/:id/rework', async (req) => {
+    const id = key.parse(params(req).id)
+    const input = dto.rework.parse(req.body)
+    const staff = await ws.agents()
+    const team = (input.reviewCommit ? ['reviewer'] : ['developer', 'reviewer']).map((role) =>
+      staff.find((a) => a.role === role),
+    )
+    if (team.some((a) => !a?.ready || !a.auth))
+      throw Error(
+        input.reviewCommit
+          ? 'Connect Reviewer before continuing.'
+          : 'Connect Developer and Reviewer before continuing.',
+      )
+    if (team.some((a) => a?.provider === 'openai-codex')) {
+      const state = await ws.provider()
+      if (state.status !== 'authenticated' || team.some((a) => a && !state.models.includes(a.model)))
+        throw Error('Check model access and quota before continuing.')
+    }
+    return ws.run('rework', { key: id, ...input })
   })
   api.post('/api/tasks/:id/resume', async (req) => {
     const id = key.parse(params(req).id)

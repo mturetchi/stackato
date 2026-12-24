@@ -6,6 +6,8 @@ import type { PullRequest } from '../../../packages/contracts/index'
 import { chatTurns } from './timeline'
 import { useTranscript } from './useTranscript'
 import { ReviewReport } from './Review'
+import { Delivery } from './Delivery'
+import { canOfferPush } from '../../../packages/contracts/delivery'
 import { createRoot } from 'react-dom/client'
 import { useState, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
@@ -63,7 +65,7 @@ import {
   type Thread,
   type RequestRow,
 } from './ui'
-import { AgentList, Settings, Team, Projects, Memory, Board, TaskPage, type Action } from './Panels'
+import { AgentList, Settings, Team, Projects, Memory, Board, TaskPage, Rework, type Action } from './Panels'
 import '@fontsource-variable/inter'
 import './style.css'
 
@@ -133,7 +135,7 @@ function Preview({
   linked,
   cards,
   reload,
-  comparison,
+  detail,
   action,
   inspect,
   settings,
@@ -142,20 +144,21 @@ function Preview({
   linked: boolean
   cards: Card[]
   reload: () => void
-  comparison?: Detail['comparison']
+  detail?: Detail
   action: Action
   inspect: (key: string) => void
   settings: () => void
 }) {
   const { plan, stage } = row
-  const prFailure = stage === 'review-error'
+  const comparison = detail?.comparison
+  const prFailure = stage === 'review-error' || !!row.retryPr
   const legacyMcpFailure =
     prFailure &&
     row.error === 'Atlassian MCP · Connect Atlassian in Settings, complete browser consent and retry.'
   const retry = prFailure || stage === 'setup'
-  const blocked = cards.find((c) => c.status === 'blocked')
+  const blocked = cards.find((c) => c.status === 'blocked' || c.status === 'triage')
   const status = blocked
-    ? 'blocked'
+    ? blocked.status
     : cards.length && cards.every((c) => c.status === 'done')
       ? 'done'
       : cards.find((c) => c.status === 'running')
@@ -168,7 +171,9 @@ function Preview({
     action(async () => {
       try {
         await api('tasks/' + row.id + (retry ? '/retry' : '/confirm'), {
-          ...(retry ? {} : { allow, push }),
+          ...(retry
+            ? { retryPr: row.retryPr }
+            : { allow, push: plan.push && push, ...(!plan.push && allow && push ? { autoPush: true } : {}) }),
         })
         await client.invalidateQueries({ queryKey: ['thread'] })
       } finally {
@@ -208,13 +213,16 @@ function Preview({
             ' · ' +
             comparison.files +
             ' files'
-          : plan.target
-            ? 'Atlassian MCP · PR #' + plan.target.prId
+          : plan.target || row.retryPr
+            ? 'Atlassian MCP · PR #' + (plan.target?.prId ?? row.retryPr)
             : plan.fix
               ? 'PR #' + plan.fix.target.prId + ' · ' + plan.fix.source + ' at ' + plan.fix.head.slice(0, 9)
               : plan.head.slice(0, 9)}
       </p>
       {plan.fix && <p>{plan.fix.count} review findings attached. The original PR branch stays unchanged.</p>}
+      {(plan.autoPush || plan.push) && ['ready', 'launching', 'assigned', 'setup'].includes(stage) && (
+        <p>Automatic push authorized for the task branch after independent approval.</p>
+      )}
       {comparison?.verification === 'mcp-revisions' && (
         <p>
           Large PR · Revisions verified through Atlassian MCP · Git diff{' '}
@@ -233,10 +241,10 @@ function Preview({
             Developer will have full host access, including files outside the repository, the network and Git
             credentials.
           </p>
-          {plan.push && (
+          {(plan.push || (plan.write && canOfferPush(row.text))) && (
             <label className="flex items-center gap-2 mt-3">
               <input type="checkbox" checked={push} onChange={(e) => setPush(e.target.checked)} />
-              Allow push to origin after independent approval
+              Allow push to origin automatically after independent approval (separate task branch)
             </label>
           )}
           <div className="flex gap-2 mt-4">
@@ -249,7 +257,8 @@ function Preview({
           </div>
         </>
       )}
-      {blocked && (
+      {detail?.rework && <Rework key={detail.rework.run} detail={detail} action={action} />}
+      {blocked && !detail?.rework && (
         <div className="inset">
           <h3>{roleName(blocked.role)} blocked</h3>
           <p className="warning whitespace-pre-wrap">
@@ -262,18 +271,24 @@ function Preview({
           )}
         </div>
       )}
-      {row.error && (
-        <p className="warning mt-2">
-          {legacyMcpFailure
-            ? 'Atlassian MCP could not load the PR. Retry first. If the problem persists, check the connection in Settings.'
-            : row.error}
+      {row.retryPr ? (
+        <p className="mt-2">
+          PR #{row.retryPr} identified. Retry with the original instructions and the latest revision.
         </p>
+      ) : (
+        row.error && (
+          <p className="warning mt-2">
+            {legacyMcpFailure
+              ? 'Atlassian MCP could not load the PR. Retry first. If the problem persists, check the connection in Settings.'
+              : row.error}
+          </p>
+        )
       )}
       {retry && (
         <div className="flex gap-2 mt-3">
           {!prFailure && <Button onClick={settings}>Open setup</Button>}
           <Button variant="secondary" disabled={busy} onClick={() => submit(true)}>
-            Retry
+            {row.retryPr ? 'Retry review of PR #' + row.retryPr : 'Retry'}
           </Button>
         </div>
       )}
@@ -551,7 +566,7 @@ function App({ prefs }: { prefs: any }) {
   function body(): ReactNode {
     if (page === 'projects') return <Projects list={list} select={(p) => select(p.id)} />
     if (page === 'tasks') return <Board cards={board} select={inspect} />
-    if (page === 'agents') return <Team agents={staff} cards={board} open={configure} />
+    if (page === 'agents') return <Team project={project} agents={staff} cards={board} open={configure} />
     if (page === 'settings')
       return (
         <Settings
@@ -636,7 +651,7 @@ function App({ prefs }: { prefs: any }) {
                         row={r}
                         linked={!!messages.length}
                         cards={result?.cards ?? (r.card ? board.filter((c) => c.root === r.card) : [])}
-                        comparison={result?.comparison}
+                        detail={result}
                         reload={() => {
                           setMode('task')
                           choose(r.text)
@@ -673,6 +688,9 @@ function App({ prefs }: { prefs: any }) {
                             </Button>
                           )}
                       </>
+                    )}
+                    {result && (
+                      <Delivery task={key} detail={result} key={key + result.deliveryPlan?.digest} />
                     )}
                     {!result?.review && result?.cards.at(-1)?.result && (
                       <div className="box">

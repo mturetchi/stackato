@@ -2,6 +2,8 @@
 
 Talk to the Orchestrator in English or Romanian. Name one project and describe the outcome. Hermes runs the agents, maintains the board and schedules handoffs. Stackato binds work to that project and checks the evidence before delivery. [Release notes](docs/RELEASES.md) cover the upgrade and validation.
 
+New Vivai VA worktree implementations use the [engineering quality pilot](docs/QUALITY.md). Follow each acceptance criterion, QA result and review decision in **Changes & review**.
+
 ## Start here
 
 Open **Stackato** from the Linux desktop or application menu. Choose **Set up agents**, sign in to OpenAI once for the team, and select a repository. Send a question or a task in English or Romanian. The [workspace guide](docs/UI.md) covers installation, permissions, review and recovery.
@@ -88,7 +90,7 @@ stackato resume-task feed-monitor CARD_ID
 | verify-change | QA runs the registered checks and evaluates scope-specific evidence. |
 | resume-task | Refresh the existing workspace and release a blocked card. The original revision stays pinned. |
 
-The launcher creates dependent cards with the same assigned workspace. An unfinished parent prevents its child from running. Use the first ID to start a held workflow and the ID of the currently blocked stage to continue. Developer and Reviewer share the final implementation card through native Hermes handoffs. The Reviewer independently reruns verification. Each new correction requires fresh checks. Two returned corrections are allowed before escalation. A worker failure blocks the card. Use `stackato status PROJECT` to locate the active stage.
+The launcher creates dependent cards with the same assigned workspace. An unfinished parent prevents its child from running. Use the first ID to start a held workflow and the ID of the currently blocked stage to continue. Developer and Reviewer share the final implementation card through native Hermes handoffs. The Reviewer independently reruns verification. Each new correction requires fresh checks. Two automatic correction rounds are allowed. For remaining defects, choose **Authorize one more round** in Stackato to return the current card to Developer and require fresh independent review. A worker failure blocks the card. Use `stackato status PROJECT` to locate the active stage.
 
 ### Project knowledge
 

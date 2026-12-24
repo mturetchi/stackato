@@ -1,6 +1,17 @@
 import { openPullRequests } from '../../scripts/review.mjs'
 import { postFinding, commentStatus } from './reports.mjs'
-import { agents, project, launch, resumeCard, details, diff, fixSource } from './workspace.mjs'
+import {
+  agents,
+  project,
+  launch,
+  resumeCard,
+  authorizeRework,
+  publish,
+  scorecard,
+  details,
+  diff,
+  fixSource,
+} from './workspace.mjs'
 import { memory, onboard } from '../../scripts/memory.mjs'
 import { git, readRegistry } from '../../scripts/core.mjs'
 process.umask(0o077)
@@ -12,6 +23,9 @@ process.once('message', ({ job, data }) => {
       launch: () => launch(data),
       fixSource: () => fixSource(data),
       resume: () => resumeCard(data),
+      rework: () => authorizeRework(data),
+      publish: () => publish(data),
+      quality: () => scorecard(data.id),
       details: () => details(data.key),
       comment: () => postFinding(details(data.key), data.finding),
       commentStatus: () => commentStatus(details(data.key)),

@@ -1,5 +1,7 @@
 import { AgentTimeline } from './RunActivity'
+import { QualityPanel, QualityDashboard } from './Quality'
 import { ReviewReport } from './Review'
+import { Delivery } from './Delivery'
 import type { Atlassian, Provider, BenchmarkStatus } from '../../../packages/contracts/index'
 import { useState, lazy, Suspense, useEffect, useLayoutEffect } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -423,11 +425,22 @@ export function Settings({
     </div>
   )
 }
-export function Team({ agents, cards, open }: { agents: Agent[]; cards: Card[]; open: (r: string) => void }) {
+export function Team({
+  agents,
+  cards,
+  open,
+  project,
+}: {
+  agents: Agent[]
+  cards: Card[]
+  open: (r: string) => void
+  project: string
+}) {
   return (
     <div className="page">
       <h1>Agents</h1>
       <p>Eight specialists share a project board. Select an agent to configure it.</p>
+      {project === 'vivai-va' && <QualityDashboard project={project} />}
       {agents.map((a) => (
         <div className="box" key={a.role}>
           <button className="row w-full" onClick={() => open(a.role)}>
@@ -556,7 +569,7 @@ const columns = ['Queued', 'Running', 'Review', 'Blocked', 'Completed']
 function bucket(c: Card) {
   return ['done', 'archived'].includes(c.status)
     ? 4
-    : c.status === 'blocked'
+    : c.status === 'blocked' || c.status === 'triage'
       ? 3
       : c.status === 'review' || (c.status === 'running' && c.role === 'reviewer')
         ? 2
@@ -583,6 +596,7 @@ export function Board({ cards, select }: { cards: Card[]; select: (card: string)
                   <span className="flex gap-2 items-center mb-3">
                     <Glyph name={c.role} small />
                     {roleName(c.role)}
+                    {c.status === 'triage' && <Badge status={c.status} />}
                   </span>
                   {c.title}
                   <small>
@@ -594,6 +608,112 @@ export function Board({ cards, select }: { cards: Card[]; select: (card: string)
           )
         })}
       </div>
+    </div>
+  )
+}
+export function Rework({ detail, action }: { detail: Detail; action: Action }) {
+  const client = useQueryClient()
+  const [busy, setBusy] = useState(false)
+  const [queued, setQueued] = useState('')
+  const offer = detail.rework
+  const reviewer = detail.cards.find((c) => c.id === offer?.key && ['blocked', 'triage'].includes(c.status))
+  if (!offer || !reviewer) return null
+  const local = offer.localReview
+  const authorize = () =>
+    action(async () => {
+      if (busy || queued) return
+      setBusy(true)
+      try {
+        const result = await api('tasks/' + offer.key + '/rework', {
+          confirm: true,
+          run: offer.run,
+          fingerprint: offer.fingerprint,
+          recoveryDigest: offer.recovery?.digest,
+          reviewCommit: local?.commit,
+          push: detail.push,
+        })
+        setQueued(
+          result.warning || (local ? 'Independent review queued.' : 'Developer queued for one more round.'),
+        )
+      } finally {
+        setBusy(false)
+        await Promise.all(
+          ['detail', 'cards', 'conversations', 'notifications'].map((key) =>
+            client.invalidateQueries({ queryKey: [key] }),
+          ),
+        )
+      }
+    })
+  if (local)
+    return (
+      <div className="inset space-y-2">
+        <h3>Local fix ready for review · {local.commit.slice(0, 8)}</h3>
+        <p>{local.summary}</p>
+        <p>
+          Only Reviewer will resume on this card. Hermes will use your model allowance. No push authorized.
+        </p>
+        <details>
+          <summary>Previous blocker · {local.base.slice(0, 8)}</summary>
+          <p className="whitespace-pre-wrap mt-2">
+            {reviewer.result || reviewer.comment || reviewer.failure}
+          </p>
+        </details>
+        {queued ? (
+          <p role="status">{queued}</p>
+        ) : (
+          <Button disabled={busy} onClick={authorize}>
+            {busy ? 'Queuing review…' : 'Review local fix'}
+          </Button>
+        )}
+      </div>
+    )
+  return (
+    <div className="inset space-y-2">
+      <h3>
+        {offer.recovery ? 'Focused recovery' : 'More fixes needed'} after {detail.corrections} rounds
+      </h3>
+      {reviewer.status === 'triage' && (
+        <p className="warning">
+          Hermes paused this review because {roleName(reviewer.role)} needs another decision.
+        </p>
+      )}
+      {offer.recovery ? (
+        <>
+          <p>
+            One Developer pass and one independent review. Both must pass all {offer.recovery.expected}{' '}
+            recovery tests and the existing checks.
+          </p>
+          <ul className="list-disc space-y-2 pl-5">
+            {offer.recovery.scope.map((item, i) => (
+              <li key={i}>{item}</li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <p>
+          Developer will address the remaining findings on this branch, rerun checks and request a fresh
+          independent review.
+        </p>
+      )}
+      <details>
+        <summary>{roleName(reviewer.role)}’s reason</summary>
+        <p className="whitespace-pre-wrap mt-2">{reviewer.result || reviewer.comment || reviewer.failure}</p>
+      </details>
+      <p className="text-xs">
+        Developer has full host access.{' '}
+        {detail.push ? 'Automatic push to origin remains enabled after approval.' : 'No push authorized.'}
+      </p>
+      {queued ? (
+        <p role="status">{queued}</p>
+      ) : (
+        <Button disabled={busy} onClick={authorize}>
+          {busy
+            ? 'Returning to Developer…'
+            : offer.recovery
+              ? 'Authorize focused recovery'
+              : 'Authorize one more round'}
+        </Button>
+      )}
     </div>
   )
 }
@@ -662,7 +782,10 @@ export function TaskPage({
       {detail && (
         <>
           {detail.review && <ReviewReport task={task} detail={detail} openReview={openReview} />}
+          <Delivery task={task} detail={detail} key={task + detail.deliveryPlan?.digest} />
+          {detail.quality && <QualityPanel quality={detail.quality} stale={detail.stale} />}
           <div className="box">
+            {detail.rework && <Rework key={detail.rework.run} detail={detail} action={action} />}
             <details open={!detail.review || detail.cards.some((c) => c.status === 'running')}>
               <summary>
                 Agent activity · {detail.cards.length}{' '}
@@ -734,7 +857,11 @@ export function TaskPage({
             )}
             {blocked && !detail.needsComparison && (
               <div className="inset">
-                <h3>Resume {roleName(blocked.role)}</h3>
+                <h3>
+                  {detail.rework
+                    ? 'Clarify for ' + roleName(blocked.role) + ' instead'
+                    : 'Resume ' + roleName(blocked.role)}
+                </h3>
                 <textarea
                   value={answer}
                   placeholder="Add clarification or describe what changed…"
@@ -742,7 +869,7 @@ export function TaskPage({
                   maxLength={1200}
                 />
                 <Button onClick={() => (detail.write ? setConfirm(true) : resume())}>
-                  Resume assignment
+                  {detail.rework ? 'Resume ' + roleName(blocked.role) + ' only' : 'Resume assignment'}
                 </Button>
               </div>
             )}

@@ -2,6 +2,10 @@
 
 Launch **Stackato** from the Linux application menu or desktop. It opens a local page in the default browser. The launcher starts the server when needed and passes a short-lived sign-in link. Reopen the launcher if your browser loses its session.
 
+## Vivai VA quality pilot
+
+For new Vivai VA worktree implementations, open **Changes & review** to see the **Acceptance contract**, changes since the last review and evidence for each finding. Open **Agents** for **Engineering quality** and per-role usage. The [pilot guide](QUALITY.md) explains the handoffs, limits and metrics.
+
 ## Task notifications
 
 Open the bell in the header to see alerts from all projects. Select a notification to open the assignment or the exact request in its conversation. **Unread** filters the list. **Mark all as read** clears the badge. Stackato keeps the latest 100 notifications in its local SQLite database.
@@ -13,6 +17,14 @@ Open the bell in the header to see alerts from all projects. Select a notificati
 | Confirmation needed | Review the requested permissions in the conversation. Opening the notification grants no permissions. |
 | Task blocked or stopped | Inspect the last activity and the blocker before resuming. |
 | Task error, interrupted run or failed request | Check the reason and current status. Hermes may already be retrying an interrupted run. |
+
+After two automatic correction rounds, a blocked implementation review offers **Authorize one more round** in chat and **Changes & review**. Check **Reviewer’s reason** first. One click returns the same card and checkout to Developer for one correction and fresh independent review. Full host access and the original push setting still apply. Each further correction needs a new authorization. To clarify a decision without requesting edits, use **Resume Reviewer only** in the assignment.
+
+Hermes can move a repeated request for input to triage. Stackato displays **Decision needed** in the Blocked column and sends a fresh notification with the latest reason. For an eligible implementation review, use **Authorize one more round** above Agent activity or in chat. Each authorization applies only to the displayed review and code revision.
+
+When a local regression fixture has been prepared for that blocked run, **Authorize focused recovery** displays the scope and number of tests. This grants one correction on the same worktree. Developer and Reviewer each need fresh passing results for the full recovery suite and the original checks. Stackato runs the saved scenarios against the candidate in a disposable sandbox. The browser confirms a digest and cannot supply test code. Keep the local fixture alongside the task while verification is needed. An incomplete selection or changed fixture prevents approval.
+
+For a paused, non-publishing assignment with a verified local fix registered on the same worktree, **Review local fix** resumes the Reviewer on that commit. It consumes model allowance and preserves the correction count. Local results are evidence for the handoff. Reviewer must independently rerun the required checks before approval. A changed checkout invalidates the action.
 
 Linux desktop notifications are enabled by default. Use **Desktop notifications** and **Test** in the bell menu to control and verify delivery. Desktop alerts show the project, event and PR number when available. The question or error stays inside Stackato. If Linux suppresses a banner, the in-app entry remains available.
 
@@ -40,17 +52,28 @@ Each assignment appears with the message that requested it. A review started fro
 
 Use the trash icon beside a chat and confirm **Remove conversation** to remove it from the active list. To undo this, choose **All conversations → Removed → Restore**. Removal keeps the Hermes session, request records, tasks and review evidence. Work already running continues. Kanban assignments remain accessible under **Tasks**.
 
-After a completed PR review, choose **Fix findings** to fill the composer or write “Now please fix these observations” in the same conversation. Send the request in **Auto route** or **Create task**. Stackato attaches the verified findings and shows the PR, source revision and finding count before requesting confirmation. Only the latest assignment in that conversation can supply the review. After confirmation Stackato checks both branch tips again and starts a separate worktree at the reviewed commit. If the PR has moved, review its latest revision first. The original PR branch stays unchanged. An explicitly requested and independently approved push targets the new branch.
+After a completed PR review, choose **Fix findings** to fill the composer or write “Now please fix these observations” in the same conversation. Send the request in **Auto route** or **Create task**. Stackato attaches the verified findings and shows the PR, source revision and finding count before requesting confirmation. Only the latest assignment in that conversation can supply the review. After confirmation Stackato checks both branch tips again and starts a separate worktree at the reviewed commit. If the PR has moved, review its latest revision first. The original PR branch stays unchanged during implementation and review.
 
 - **Auto route** lets the Orchestrator coordinate requests. Direct investigation requests start read-only work automatically.
 - **Chat only** prevents a new assignment for the current message.
 - **Create task** requests an assignment even when phrased as a question. It still requires the same permission checks.
 
-Try “Investigate why alerts arrive late and report the relevant business rules.” For a change, try “Verifică de ce alertele întârzie, implementează fixul și fă push după review.” Check the proposed permissions before confirming. Ask for implementation and publication explicitly in the same request when both are intended. If the preview is wrong, decline and rephrase.
+Try “Investigate why alerts arrive late and report the relevant business rules.” For a change, try “Verifică de ce alertele întârzie, implementează fixul și fă push după review.” Check the proposed permissions before confirming. You can authorize a push at confirmation or decide after review. If the preview is wrong, decline and rephrase.
 
 Read-only tasks use snapshots of committed work. The desktop workflow makes the local NuGet package cache available read-only for registered checks. Implementation creates a Git worktree at the previewed revision. A changed starting revision requires a fresh request.
 
 **Developer has full host access.** Confirming implementation allows repository edits, dependency installation and commits. The Developer shell can reach other files, the network and local credentials. Application-level restrictions cannot contain an unrestricted host process. Use trusted projects. Automated delivery requires a separate push checkbox, successful mandatory checks and independent approval for the exact candidate. Production deployment and automatic merge have no UI action.
+
+## Publish approved commits
+
+The Developer commits the changes locally before review. To publish automatically, select **Allow push to origin automatically after independent approval** when confirming implementation. This applies to that task alone and publishes its separate task branch. Leave it unchecked to decide later. If the request explicitly asks for a push, the checkbox is required. Decline and rephrase to remove that request.
+
+For an approved local implementation, open the chat or **Changes & review**. **Ready to push** shows the base, approved commit, number of commits and destination. Expand the list to inspect the commit subjects. Choose a destination and select **Confirm push**.
+
+- **Update PR** publishes to the original source branch of an eligible Bitbucket PR. Stackato checks the open PR through Atlassian MCP and verifies the source tip against Git. If the branch has moved, review the new revision first.
+- **Push separate branch** publishes the task branch while leaving the PR unchanged. Tasks without a linked PR offer **Push to origin** for their task branch.
+
+Both paths publish the existing reviewed commits. They do not create an extra commit, rerun agents or merge the PR. Stackato checks the approval and verification evidence again before publishing. A changed checkout or destination invalidates the confirmation. A successful push displays its branch, commit and timestamp.
 
 ## Review a Bitbucket pull request
 
@@ -63,6 +86,8 @@ If the repository is inaccessible, use **Sign in to Atlassian** in the picker. S
 Alternatively, paste one full Bitbucket Cloud PR URL in your request. The same link works with `stackato task` and `stackato review-change`. Use a separate request for implementation.
 
 In a chat with one previously assigned PR, a review request such as “Please review, the author fixed your observations” uses that PR. Check the PR number above the composer. Stackato loads the latest revision and verifies a new comparison. If several PRs were reviewed, name one explicitly (“Review PR #39”), select it in the picker or paste its link. Other conversations never supply a target. Ask for “Review local changes” to review the local checkout.
+
+You can paste a quoted discussion and add a direct review instruction on a separate final line. Stackato distinguishes “Pipeline #83” from “PR #40” and keeps the quoted discussion as context. If the latest read-only request failed before scheduling because the PR could not be identified, **Retry review of PR #40** appears when Stackato can verify the target against an earlier assignment in the same chat. This reuses your original instructions and fetches the current revision.
 
 For a follow-up, Stackato checks the latest completed Reviewer evidence for the same conversation, repository and PR. The Reviewer receives the earlier findings, checks and limitations, a separate diff between the two filtered snapshots and the full current PR comparison. **Prior findings** shows each result as fixed, open or unverified with supporting evidence. Open or unverified results prevent approval. Only current findings are eligible for comment publication.
 

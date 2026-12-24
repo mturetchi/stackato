@@ -330,6 +330,8 @@ test('Re-review pins only the PR from the current conversation and reloads it th
   await call('projects/feed-monitor/preview', { text, conversation }, 400)
   await call(preview, { text }, 400)
   await call(preview, { text: 'Review PR #39 and PR #40', conversation }, 400)
+  await call(preview, { text: 'Review PR #39 and #40. Pipeline #83 passed.', conversation }, 400)
+  await call(preview, { text: 'Review PR #39 and PR #40. Pipeline #83 passed.', conversation }, 400)
   for (const prompt of [
     text,
     'Review it again',
@@ -338,6 +340,9 @@ test('Re-review pins only the PR from the current conversation and reloads it th
     'Verifică dacă s-au rezolvat observațiile',
     'PR-ul a fost actualizat, fă din nou review',
     'Revizuiește din nou',
+    'Please review the current pull request again. Pipeline #83 passed.',
+    'Review PR #39 (ADEV-53). Pipeline #83 passed. See comment #100.',
+    'Developer said “Did pipeline #83 pass for PR #39?”\nRevizuiește din nou.',
   ]) {
     const plan = await call(preview, { conversation, text: prompt })
     assert.equal(plan.target.prId, 39)
@@ -349,6 +354,9 @@ test('Re-review pins only the PR from the current conversation and reloads it th
     'Review local changes again',
     'Do not review this PR again',
     'Should I review the PR again?',
+    'The developer asked "Review PR #39?"\nShould I review this again?',
+    'The author wrote "Can we agree on PR #39?"\nPlease review again?',
+    'Do not start. The team asked "Are the fixes ready?"\nPlease review PR #39.',
     'Fix this bug and push after review',
   ]) {
     assert.equal((await call(preview, { conversation, text: prompt })).target, undefined)
@@ -383,6 +391,49 @@ test('Re-review pins only the PR from the current conversation and reloads it th
   assert.equal(launched.at(-1).text, resolved)
   assert.equal(launched.length, 4)
   assert.equal((await call(preview, { conversation, text: 'Review PR #39' })).target.prId, 39)
+  const prompt =
+    'Message from the developer:\n"PR #40 (ADEV-53), can we agree?\n' +
+    'Approve once ready. PR #40 was updated. Pipeline #83 passed. Defer the rest to ADEV-57."\n\n' +
+    'please review again the fixes and accept the risks'
+  const followUp = await send(prompt)
+  const review = launched.at(-1)
+  assert.equal(review.request, followUp.id)
+  assert.equal(review.preview.target.prId, 40)
+  assert.deepEqual(review.preview.allowed, ['review-change'])
+  assert.equal(review.preview.write || review.preview.push, false)
+  assert.equal(review.text, prompt + '\n' + link.replace('/39', '/40'))
+  assert.equal(review.history.length, 1)
+  const request = randomUUID()
+  const { chooseReviewTarget } = await import('../scripts/review.mjs')
+  const { plan } = await import('../packages/core/workspace.mjs')
+  ws.sql(
+    "INSERT INTO requests VALUES(?,?,?,?,?,?,?,'failed',1,0,NULL,?)",
+    request,
+    conversation,
+    prompt,
+    project + ': ' + prompt,
+    'auto',
+    Date.now(),
+    JSON.stringify(plan(project, prompt)),
+    chooseReviewTarget,
+  )
+  const retry = 'tasks/' + request + '/retry'
+  assert.equal((await call(path)).requests.at(-1).retryPr, 40)
+  await call(retry, { retryPr: 83 }, 400)
+  const count = launched.length
+  await Promise.all([call(retry, { retryPr: 40 }), call(retry, { retryPr: 40 })])
+  assert.equal(launched.length, count + 1)
+  assert.equal(launched.at(-1).request, request)
+  assert.equal(launched.at(-1).history.length, 2)
+  assert.equal(launched.at(-1).text, review.text)
+  assert.equal((await call(path)).requests.at(-1).stage, 'assigned')
+  assert.equal((await call(path)).requests.at(-1).retryPr, undefined)
+  ws.sql(
+    "UPDATE requests SET stage='failed',card=NULL,error='Interrupted during launch.' WHERE id=?",
+    request,
+  )
+  await call(retry, { retryPr: 40 }, 400)
+  assert.equal(launched.length, count + 1)
   git(repo, 'remote', 'set-url', 'origin', 'git@bitbucket.org:team/different.git')
   await call(preview, { conversation, text: 'Review ' + link }, 400)
 })
@@ -704,9 +755,19 @@ test('Real SQLite board metadata yields one project-bound alert with the PR and 
   assert.deepEqual(sent, [['Input needed · PR #227', 'vivai-va']])
   assert.equal(feed.items[0].at, 123000)
   assert.equal(feed.items[0].message, 'Reviewer · Clarify the timezone.')
+  db.exec(`
+    UPDATE tasks SET status='triage' WHERE id='t_work';
+    INSERT INTO task_runs VALUES(2,'t_work',150,'blocked');
+    INSERT INTO task_events VALUES(3,'t_work','block_loop_detected',150,'{"reason":"One more round needed."}');
+  `)
+  ws.notifications.scan()
+  ws.notifications.scan()
+  assert.deepEqual(sent[1], ['Input needed · PR #227', 'vivai-va'])
+  assert.equal((await call('notifications')).items[0].message, 'Reviewer · One more round needed.')
+  assert.equal((await call('conversations'))[0].inProgress, false)
   db.exec("UPDATE tasks SET status='done',completed_at=234 WHERE id='t_work'")
   ws.notifications.scan()
-  assert.deepEqual(sent[1], ['Task completed · PR #227', 'vivai-va'])
+  assert.deepEqual(sent[2], ['Task completed · PR #227', 'vivai-va'])
   assert.equal((await call('conversations'))[0].inProgress, false)
 })
 
@@ -774,4 +835,25 @@ test('Chat progress includes earlier assignments during follow-ups and stays sco
     )
     assert.deepEqual(await active(), ['ready', 'running', 'review'].includes(status) ? [id] : [], status)
   }
+})
+
+test('Automatic delivery on a local implementation needs a separate explicit choice', async (t) => {
+  const { call, launched } = await fixture(t)
+  const id = randomUUID()
+  await call('conversations', { id, project: 'vivai-va' })
+  for (const text of ['Fix this bug without push', 'Fix this bug']) {
+    const input = { id: randomUUID(), mode: 'task', text }
+    await call('conversations/' + id + '/messages', input)
+    const path = 'tasks/' + input.id + '/confirm'
+    const denied = text.includes('without')
+    await call(path, { allow: true, push: false, autoPush: true }, denied ? 400 : 200)
+    if (denied) await call(path, { allow: false })
+  }
+  assert.equal(launched.length, 1)
+  assert.equal(launched[0].autoPush, true)
+  assert.equal(launched[0].preview.push, false)
+  const body = { confirm: true, digest: 'a'.repeat(64), destination: 'branch' }
+  await call('tasks/vivai-va~t_demo/publish', { ...body, branch: 'main' }, 400)
+  await call('tasks/vivai-va~t_demo/publish', { ...body, confirm: false }, 400)
+  await call('tasks/vivai-va~t_demo/publish', body, 403, { origin: 'https://example.org' })
 })

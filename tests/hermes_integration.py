@@ -139,6 +139,9 @@ else:
     git("-C",repo,"config","user.name","Stackato Test")
     git("-C",repo,"config","user.email","test@example.org")
     initial=git("-C",repo,"rev-parse","HEAD")
+    if os.getenv("STACKATO_QUALITY_ONLY"):
+        from quality_hermes import pilot
+        return pilot(src,repo,cli,worker)
     for project in ["hermes-style","other"]:
         cli("register",project,str(repo))
         assert (boards/("stackato-"+project)).is_dir()
@@ -293,9 +296,36 @@ assert 'error' in call('kanban_request_review',reviewer='stackato-reviewer',summ
 ok(operation='check',check='policy')
 ok('kanban_request_review',reviewer='stackato-reviewer',summary='Correction ready.')
 """)
+    if os.getenv("STACKATO_UI_INTEGRATION"):
+        worker(cards[-1],"reviewer","""
+assert 'error' in call('kanban_request_changes',reason='Attempt third correction')
+ok('kanban_block',reason='Remaining issue F1. Another round required.',kind='needs_input')
+""")
+        ui("rework",cards[-1])
+        worker(cards[-1],"developer","""
+ctx=ok(operation='context')
+assert ctx['corrections']==3 and 'F1' in ctx['authorizedRework']['findings']
+assert 'error' in call('kanban_request_review',reviewer='stackato-reviewer',summary='No fresh checks')
+assert ok(operation='workspace',command='echo authorized >> new-file && git commit -am authorized')['status']==0
+ok(operation='check',check='policy')
+ok('kanban_request_review',reviewer='stackato-reviewer',summary='Authorized correction ready.')
+""")
+        worker(cards[-1],"reviewer","""
+assert 'error' in call('kanban_request_changes',reason='No automatic fourth correction')
+ok('kanban_block',reason='F2 needs another operator decision.',kind='needs_input')
+assert kb.get_task(conn,tid).status=='triage'
+""")
+        ui("triage",cards[-1])
+        worker(cards[-1],"developer","""
+ctx=ok(operation='context')
+assert ctx['corrections']==4 and 'F2' in ctx['authorizedRework']['findings']
+assert ok(operation='workspace',command='echo fourth >> new-file && git commit -am fourth')['status']==0
+ok(operation='check',check='policy')
+ok('kanban_request_review',reviewer='stackato-reviewer',summary='Fourth correction ready.')
+""")
     worker(cards[-1],"reviewer","""
 assert task.reasoning_effort=='max'
-assert 'error' in call('kanban_request_changes',reason='Attempt third correction')
+assert 'error' in call('kanban_request_changes',reason='No more automatic rounds')
 evidence=dict(business='Synthetic example',documentation='No changed promises',implementation='New example file',consumers='No readers',verdict='approve')
 assert 'error' in call('kanban_complete',summary='Stale results',metadata=evidence)
 assert ok(operation='workspace',command='touch forbidden')['status']!=0

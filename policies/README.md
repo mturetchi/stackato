@@ -15,7 +15,7 @@ These controls apply to the eight managed Hermes profiles under one trusted Linu
 | git-safety | Mode dependent | Real worktrees share refs. In-place tasks modify the current checkout. The automatic push uses an explicit reviewed SHA and a non-forced branch refspec. Snapshots have a private index and no remote. |
 | external-approval | Partial | Automatic branch delivery requires explicit push language at task intake or --push. Direct Developer shell commands can push using the account’s Git access. No automatic merge or deployment. |
 | quality-gate | Enforced for Stackato acceptance | Require independent role, current registered checks and four review dimensions. Reviewers determine domain adequacy and additional checks. External CI and native approvals remain separate. |
-| execution-limits | Partial | 120 seconds per workspace call, 30 minutes per card run, block on first worker failure, at most two correction returns. No monetary budget enforcement. |
+| execution-limits | Partial | 120 seconds per workspace call, 30 minutes per card run, block on first worker failure, at most two automatic correction returns. Each additional return requires explicit consent for the blocked review and candidate. No monetary budget enforcement. |
 | memory-retention | Partial | Manual approval and deletion, stale-source suppression. No automatic expiry. Deleting knowledge leaves existing cards, logs, copies and past sessions intact. |
 | audit-log | Local | Task events, checkpoints and results outside the candidate. Local files can be changed by the account owner. Shell output is omitted from Stackato events. |
 

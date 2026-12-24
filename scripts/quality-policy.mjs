@@ -1,0 +1,28 @@
+import { join } from 'node:path'
+import { source, json, git } from './core.mjs'
+import { checkout } from './repository.mjs'
+
+export const policy = json(join(source, 'policies/vivai-va-quality.json'))
+export function pilot(id, workflow, text, fix = false) {
+  if (id !== 'vivai-va' || !['fix-bug', 'implement-feature', 'build'].includes(workflow)) return
+  const deep =
+    fix ||
+    workflow === 'fix-bug' ||
+    policy.risks.some((r) => new RegExp(r.pattern, 'iu').test(text)) ||
+    /migration|payment|permission|identity|database|temporal|persist|security|auth|concuren|roluri/i.test(
+      text,
+    )
+  return { version: policy.version, deep }
+}
+export function stages(flow, pilot) {
+  return pilot?.deep ? ['analyst', 'architect', 'qa', 'reviewer', 'developer'] : flow
+}
+export function risks(info) {
+  if (!info?.pilot || info.id !== 'vivai-va') return []
+  const paths = git(checkout(info), 'diff', '--name-only', '--no-renames', info.head, '--')
+  const inputs = [info.request, paths, JSON.stringify(info.remediation?.findings || [])]
+  return policy.risks.filter((r) => inputs.some((t) => new RegExp(r.pattern, 'iu').test(t)))
+}
+export function checks(info) {
+  return Object.fromEntries(risks(info).flatMap((r) => r.checks.map((name) => [name, policy.checks[name]])))
+}

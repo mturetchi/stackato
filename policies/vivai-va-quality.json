@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "risks": [
+    {
+      "name": "Scheduling",
+      "pattern": "follow[ -]?up|schedul|booking|program[aă]r|timer|timeout|temporizator",
+      "checks": ["executor", "gateway", "activity"],
+      "criteria": [
+        "One eligible booking yields exactly one active timer. Exercise competing creation and cancellation.",
+        "Recover a pending operation written by the previous version using the candidate. Compare with a same-version replay."
+      ]
+    },
+    {
+      "name": "Recovery",
+      "pattern": "retry|retries|replay|idempoten|re[îi]ncerc|recovery|operationstore|follow[ -]?up|concurr|race condition|upgrade",
+      "checks": ["operation-store"],
+      "criteria": [
+        "Prove that an interruption before write and a lost response after write both recover without lost or duplicated effects.",
+        "A cancellation between attempts must not be undone by replay. Exercise the boundary with a fresh input."
+      ]
+    }
+  ],
+  "checks": {
+    "executor": {"dotnet":"tests/Integrations/VirtualAssistant.Integrations.Application.Tests","filter":"ExecuteFollowUpExecutorOperationCommandHandlerTests"},
+    "gateway": {"dotnet":"tests/Integrations/VirtualAssistant.Integrations.Infrastructure.Tests","filter":"NotionFollowUpScheduleGatewayTests"},
+    "operation-store": {"dotnet":"tests/Integrations/VirtualAssistant.Integrations.Infrastructure.Tests","filter":"NotionProviderOperationStoreTests"},
+    "activity": {"dotnet":"tests/AgentRuntime/VirtualAssistant.AgentRuntime.Tests","filter":"FollowUpExecutionActivityTests"}
+  }
+}

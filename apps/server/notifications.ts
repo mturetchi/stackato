@@ -54,7 +54,7 @@ export function boardCards(project: string): Card[] {
       FROM tasks t
       LEFT JOIN task_runs r ON r.id=(SELECT max(id) FROM task_runs WHERE task_id=t.id)
       LEFT JOIN task_events e ON e.id=(SELECT max(id) FROM task_events WHERE task_id=t.id
-        AND kind IN ('blocked','archived','cancelled','stopped','auto_blocked'))
+        AND kind IN ('blocked','block_loop_detected','archived','cancelled','stopped','auto_blocked'))
       WHERE t.created_by='stackato' ORDER BY t.created_at,t.rowid`,
       )
       .all() as Card[]
@@ -78,7 +78,7 @@ function workflow(project: string, cards: Card[], now: number, pr?: number): Sta
     }
   }
   // A block on an upstream card leaves its dependants in todo.
-  const blocked = cards.find((c) => c.status === 'blocked')
+  const blocked = cards.find((c) => c.status === 'blocked' || c.status === 'triage')
   const failed = cards.find((c) => ['failed', 'error'].includes(c.status))
   const stopped = cards.find(
     (c) =>

@@ -91,6 +91,12 @@ export function Modal({ title, close, children }: { title: string; close: () => 
   )
 }
 export function Badge({ status }: { status: string }) {
+  if (status === 'triage')
+    return (
+      <span className="badge blocked" title="Hermes triage">
+        Decision needed
+      </span>
+    )
   return <span className={'badge ' + status}>{status.replaceAll('_', ' ')}</span>
 }
 export function Empty({ children }: { children: ReactNode }) {

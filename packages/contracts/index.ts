@@ -34,7 +34,33 @@ export const preview = message
 export const comment = z
   .object({ finding: z.string().regex(/^[a-f0-9]{64}$/), confirm: z.literal(true) })
   .strict()
-export const decision = z.object({ allow: z.boolean(), push: z.boolean().default(false) }).strict()
+export const decision = z
+  .object({ allow: z.boolean(), push: z.boolean().default(false), autoPush: z.literal(true).optional() })
+  .strict()
+export const publication = z
+  .object({
+    confirm: z.literal(true),
+    digest: z.string().regex(/^[a-f0-9]{64}$/),
+    destination: z.enum(['branch', 'pr']),
+  })
+  .strict()
+export const retry = z.object({ retryPr: z.number().int().positive().optional() }).strict()
+export const rework = z
+  .object({
+    confirm: z.literal(true),
+    push: z.boolean(),
+    run: z.number().int().positive(),
+    fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+    reviewCommit: z
+      .string()
+      .regex(/^[a-f0-9]{40}$/)
+      .optional(),
+    recoveryDigest: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+  })
+  .strict()
 export const notificationRead = z.union([
   z.object({ id: z.number().int().positive() }).strict(),
   z.object({ through: z.number().int().positive() }).strict(),
@@ -102,6 +128,8 @@ export type ModelRun = ModelSettings & {
   at: string
   run?: number
   outcome?: string
+  authorizedAt?: number
+  handoffTo?: string
   summary?: string
   reviewNotes?: { id: number; at: number; text: string }[]
   duration?: number
@@ -221,7 +249,83 @@ export type Review = {
   limits: string[]
   evidence: { key: string; text: string }[]
 }
+export type Quality = {
+  deep: boolean
+  locked: boolean
+  approved?: { at: string; rationale: string }
+  risks: string[]
+  criteria: { id: string; rule: string; source: string; probe: string }[]
+  comparison: { before: string; current: string; files: string[]; incremental: boolean }
+  findings: {
+    id: string
+    title: string
+    location: string
+    origin: string
+    severity: string
+    proof: string
+    criterion: string
+    status: string
+    returns: number
+    reopened?: number
+  }[]
+  history: {
+    run: number
+    role: string
+    phase: string
+    at: string
+    commit: string
+    fingerprint: string
+    next: string
+    impact?: string
+    adversarial?: string
+    recommendation?: string
+    blockers?: string[]
+    checks?: { name: string; selected: number }[]
+    evidence?: { id: string; proof: string }[]
+    reassessment?: { id: string; status: string; proof: string }[]
+  }[]
+}
+export type QualityStats = {
+  pilots: number
+  approved: number
+  firstPass: number
+  meanSeconds: number | null
+  corrections: number
+  rounds: number
+  fixed: number
+  reworkFixes: number
+  regressions: number
+  missed: number
+  reopened: number
+  disputed: number
+  total: number
+  tokens: number
+  missing: number
+  perFix: number | null
+  unavailable: number
+  legacyTokens: number
+  legacyRuns: number
+  roles: {
+    role: string
+    runs: number
+    seconds: number
+    tokens: number
+    missing: number
+    raised: number
+    rejected: number
+  }[]
+}
 export type Detail = {
+  deliveryIssue?: string
+  deliveryPlan?: {
+    commit: string
+    branch: string
+    base: string
+    digest: string
+    count: number
+    pr?: { id: number; source: string; url: string }
+  }
+  quality?: Quality
   previousReview?: { revision: string; titles: string[]; files: number }
   review?: Review
   comparison?: {
@@ -251,10 +355,18 @@ export type Detail = {
   delivery?: Record<string, string>
   checkpoints: { role: string; note: string; at?: string }[]
   corrections: number
+  rework?: {
+    key: string
+    run: number
+    fingerprint: string
+    recovery?: { digest: string; commit: string; scope: string[]; expected: number }
+    localReview?: { commit: string; base: string; summary: string }
+  }
   files: string[]
   commits: string[]
 }
 export type RequestRow = {
+  retryPr?: number
   id: string
   text: string
   stage: string
@@ -271,6 +383,7 @@ export type RequestRow = {
     suggested: string
     write: boolean
     push: boolean
+    autoPush?: true
     head: string
     roles: string[]
   }
