@@ -70,7 +70,11 @@ export function app(workspace: Workspace, port = 41768) {
       ws.gateway({ action: 'health' }).catch(() => null),
       ws.agents(),
     ])
-    return { online: !!gateway, version: gateway?.version, installed: agents.filter((a) => a.ready).length }
+    return {
+      online: !!gateway,
+      version: gateway?.version,
+      installed: agents.filter((a) => a.installed ?? a.ready).length,
+    }
   })
   api.get('/api/projects', async () => projects())
   api.get('/api/notifications', async () => ws.notifications.feed())
@@ -251,6 +255,10 @@ export function app(workspace: Workspace, port = 41768) {
     const { finding } = dto.comment.parse(req.body)
     return ws.run('comment', { key: key.parse(params(req).id), finding })
   })
+  api.post('/api/tasks/:id/prepare-fix', async (req) => {
+    z.object({}).strict().parse(req.body)
+    return ws.prepareFix(dto.id.parse(params(req).id))
+  })
   api.post('/api/tasks/:id/confirm', async (req) => {
     const d = dto.decision.parse(req.body)
     return ws.confirm(dto.id.parse(params(req).id), d.allow, d.push, d.autoPush, d.prSource)
@@ -266,7 +274,7 @@ export function app(workspace: Workspace, port = 41768) {
   api.post('/api/tasks/:id/rework', async (req) => {
     const id = key.parse(params(req).id)
     const input = dto.rework.parse(req.body)
-    const staff = await ws.agents()
+    const staff = await ws.agents(true)
     const team = (input.reviewCommit ? ['reviewer'] : ['developer', 'reviewer']).map((role) =>
       staff.find((a) => a.role === role),
     )
@@ -286,7 +294,7 @@ export function app(workspace: Workspace, port = 41768) {
   api.post('/api/tasks/:id/resume', async (req) => {
     const id = key.parse(params(req).id)
     const card = cards(id.split('~')[0]).find((c: { id: string }) => c.id === id)
-    if (!card || !(await ws.agents()).some((a) => a.role === card.role && a.ready && a.auth))
+    if (!card || !(await ws.agents(true)).some((a) => a.role === card.role && a.ready && a.auth))
       throw Error('Connect the assigned agent first.')
     if (
       card.model &&

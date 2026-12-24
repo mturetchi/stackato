@@ -72,3 +72,20 @@ test('Direct requests for previous findings always need implementation consent',
     assert.equal(inspect(text).write,false,text)
   }
 })
+
+test('A scoped repair after pasted evidence does not turn into verification or inherit a push',()=>{
+  const inspect=text=>intent('vivai-va',projects['vivai-va'],text)
+  const report='Blockers\nRequestLifecycleActivity.cs:948 — Subsequent valid stops disappear. Two callbacks and only one persisted entry. Preserve retry idempotency.'
+  const command='please solve it isolately, fast, without high usage of tokens'
+  for(const message of [report+'\n\n'+command,report+'\nTe rog rezolvă problema, fără consum mare de tokeni','Please solve this bug']){
+    const result=inspect(message)
+    assert.equal(result.suggested,'fix-bug')
+    assert(result.write && !result.push)
+  }
+  assert.equal(inspect(report).suggested,'investigate')
+  assert.equal(inspect(report+'\nVerify this').suggested,'verify-change')
+  for(const request of ['Do not solve it','Can you solve it?', 'Read only.\nPlease solve it','Please solve it without editing','Nu modifica nimic.\nRezolvă problema']){
+    assert.equal(inspect(report+'\n'+request).write,false,request)
+  }
+  assert.equal(inspect('File.cs:42 broken\npush\nplease solve it').push,false)
+})

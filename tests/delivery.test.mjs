@@ -190,3 +190,62 @@ test('Fix findings commits to the PR branch in isolation and only advances its r
   assert.equal(git(repo, 'rev-parse', 'HEAD'), local)
   assert.equal(git(repo, 'status', '--porcelain'), 'A  draft')
 })
+
+test('A single user finding follows only an open source or a verified merged destination', async () => {
+  const { reportedSource } = await import('../packages/core/workspace.mjs')
+  const { startQuality } = await import('../scripts/quality.mjs')
+  const repo = join(root, 'reported')
+  const id = 'vivai-va'
+  mkdirSync(home, { recursive: true })
+  git(root, 'init', '-q', '-b', 'development', repo)
+  git(repo, 'config', 'user.name', 'Test')
+  git(repo, 'config', 'user.email', 'test@example.org')
+  git(repo, 'remote', 'add', 'origin', 'git@bitbucket.org:team/app.git')
+  save(registry, { [id]: { repo } })
+  const commit = () => {
+    git(repo, 'commit', '-qm', 'example', '--allow-empty')
+    return git(repo, 'rev-parse', 'HEAD')
+  }
+  const before = commit(),
+    head = commit(),
+    merged = commit()
+  const target = { workspaceId: 'team', repoId: 'app', prId: 228 }
+  const text = 'Blockers\nRequestLifecycleActivity.cs:948 — Only one event persisted.\nPlease solve it.'
+  const pr = {
+    id: 228,
+    url: 'https://bitbucket.org/team/app/pull-requests/228',
+    source: 'VA-417',
+    destination: 'development',
+    sourceRepo: 'team/app',
+    destinationRepo: 'team/app',
+    state: 'OPEN',
+    head: head.slice(0, 12),
+    base: before.slice(0, 12),
+  }
+  const check = (changes = {}, tips = [head, before]) =>
+    reportedSource(
+      { id, target, text },
+      () => ({ ...pr, ...changes }),
+      () => tips,
+      () => {},
+    )
+  const open = check()
+  assert.equal(open.binding.head, head)
+  assert.equal(open.binding.sameBranch, true)
+  assert.equal(open.findings.length, 1)
+  assert.equal(open.findings[0].location, 'RequestLifecycleActivity.cs:948')
+  assert.throws(() => check({ state: 'DECLINED' }))
+  assert.throws(() => check({ sourceRepo: 'fork/app' }))
+  assert.throws(() => check({}, [merged, before]))
+  assert.throws(() => check({ state: 'MERGED' }, [undefined, before]), /merge history/)
+  const after = check({ state: 'MERGED' }, [undefined, merged])
+  assert.equal(after.binding.head, merged)
+  assert.equal(after.binding.sameBranch, false)
+  const quality = startQuality({
+    pilot: { fromReview: true, deep: true },
+    head: merged,
+    remediation: { ...after.binding, findings: after.findings },
+  })
+  assert.equal(quality.findings[0].role, 'user')
+  assert.equal(quality.findings[0].status, 'open')
+})

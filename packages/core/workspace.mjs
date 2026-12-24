@@ -1,6 +1,13 @@
-import { commentStatus, reportFor, reviewHandoff } from './reports.mjs'
+import { commentStatus, reportFor, reviewHandoff, refs } from './reports.mjs'
 import { createHash } from 'node:crypto'
-import { targetFor, requiresComparison, reviewUrl, reviewRemote, ReviewError } from '../../scripts/review.mjs'
+import {
+  targetFor,
+  requiresComparison,
+  reviewUrl,
+  reviewRemote,
+  ReviewError,
+  matchesRevisions,
+} from '../../scripts/review.mjs'
 import { history } from './telemetry.mjs'
 import { join, dirname } from 'node:path'
 import { homedir } from 'node:os'
@@ -9,9 +16,10 @@ import { DatabaseSync } from 'node:sqlite'
 import { execFileSync } from 'node:child_process'
 import { board, readRegistry, roles, profiles, git, read, json } from '../../scripts/core.mjs'
 import { effective, modelFor, runKanbanAdapter } from '../../scripts/models.mjs'
-import { agentSkills, agentReady, yaml } from '../../scripts/agents.mjs'
+import { agentSkills, profileStatus, yaml } from '../../scripts/agents.mjs'
 import { refresh, flows, automaticCorrections } from '../../scripts/workflows.mjs'
-import { intent, mentioned } from '../../scripts/routing.mjs'
+import { readPullRequest } from '../hermes-client/atlassian.mjs'
+import { intent, mentioned, reportedFinding } from '../../scripts/routing.mjs'
 import { checkout, sourceOrigin } from '../../scripts/repository.mjs'
 import { gate, required } from '../../scripts/verification.mjs'
 import { recoveryOffer } from '../../scripts/recovery.mjs'
@@ -49,7 +57,7 @@ export function projects() {
     }
   })
 }
-export function agents() {
+export function agents(sync = false) {
   return roles.map((role) => {
     const dir = join(profiles, 'stackato-' + role)
     try {
@@ -57,22 +65,31 @@ export function agents() {
       return {
         role,
         ...effective(role, config),
+        ...profileStatus(role, { config, sync }),
         shared:
           config.auth?.adopt_external_logins === false &&
           (!existsSync(join(dir, 'auth.json')) ||
             !json(join(dir, 'auth.json')).credential_pool?.['openai-codex']?.length),
         identity: read(join(dir, 'SOUL.md')).split('\n\n')[1],
         skills: agentSkills(role),
-        ready: agentReady(role),
         auth: false,
         status: 'unverified',
       }
     } catch {
-      return { role, ready: false, model: 'Unavailable', provider: '', auth: false, skills: [], identity: '' }
+      return {
+        role,
+        ...profileStatus(role),
+        ready: false,
+        model: 'Unavailable',
+        provider: '',
+        auth: false,
+        skills: [],
+        identity: '',
+      }
     }
   })
 }
-export function plan(id, text) {
+export function plan(id, text, reportedTarget = undefined) {
   const p = project(id)
   if (mentioned(readRegistry(), text).some((key) => key !== id))
     throw Error('Select the matching project. Each conversation belongs to one repository.')
@@ -80,10 +97,13 @@ export function plan(id, text) {
   const target = targetFor(p.repo, text)
   if (target && routing.write) throw Error('Review the PR first. Request implementation separately.')
 
-  const quality = pilot(id, routing.suggested, text, routing.reviewFix)
+  if (reportedTarget && (!routing.write || !reportedFinding(text) || routing.reviewFix))
+    throw Error('Expected a single reported defect and a direct fix request.')
+  const quality = pilot(id, routing.suggested, text, routing.reviewFix || !!reportedTarget)
   return {
     ...routing,
-    ...(routing.reviewFix ? { allowed: ['fix-bug'] } : {}),
+    ...(routing.reviewFix || reportedTarget ? { allowed: ['fix-bug'] } : {}),
+    ...(reportedTarget ? { reportedTarget } : {}),
     ...(target ? { target } : {}),
     head: git(p.repo, 'rev-parse', 'HEAD'),
     roles: [
@@ -139,6 +159,79 @@ export function fixSource({ id, entry, target }, verifyRemote = false) {
   return { binding, findings }
 }
 
+// The user supplied a new defect, not a request to replay an earlier review.
+// Resolve the current PR on submission and again at confirmation.
+export function reportedSource(
+  { id, target, text },
+  readPR = readPullRequest,
+  tips = refs,
+  fetchHead = fetchReviewedHead,
+) {
+  const repo = project(id).repo
+  const finding = reportedFinding(text)
+  const url = reviewUrl(target)
+  if (!finding || !targetFor(repo, url) || !intent(id, project(id), text).write)
+    throw Error('Invalid reported fix or PR target.')
+  const pr = readPR(target, true)
+  const merged = pr.state === 'MERGED'
+  const slug = target.workspaceId + '/' + target.repoId
+  if (
+    (!merged && pr.state !== 'OPEN') ||
+    pr.url !== url ||
+    pr.id !== target.prId ||
+    pr.sourceRepo !== slug ||
+    pr.destinationRepo !== slug
+  )
+    throw Error('The PR is unavailable for this project. Check the current PR before requesting a fix.')
+  if (merged && intent(id, project(id), text).push)
+    throw Error('This PR has merged. Request a local fix without push and review its new branch first.')
+  const { source, destination } = pr
+  const origin = sourceOrigin(repo, source, destination)
+  git(repo, 'check-ref-format', 'refs/heads/' + destination)
+  const [sourceHead, destinationHead] = tips(repo, pr)
+  const head = merged ? destinationHead : sourceHead
+  if (merged) {
+    // A merged PR can have a deleted source and a historical destination SHA.
+    // Require the PR commit to be reachable from the current destination.
+    if (!/^[0-9a-f]{12,40}$/.test(pr.head) || !/^[0-9a-f]{40}$/.test(head))
+      throw Error('Cannot confirm the merged PR revision.')
+    fetchHead(repo, head)
+    try {
+      const revision = git(repo, 'rev-parse', '--verify', pr.head + '^{commit}')
+      if (!revision.startsWith(pr.head)) throw Error()
+      git(repo, '--no-replace-objects', 'merge-base', '--is-ancestor', revision, head)
+    } catch {
+      throw Error('The PR commit could not be verified on the destination branch. Check its merge history.')
+    }
+  } else if (!matchesRevisions(pr, target, head, destinationHead))
+    throw Error('Atlassian and Git disagree on the PR revisions. Refresh before requesting a fix.')
+  const findings = [
+    {
+      title: 'Reported defect in ' + finding.location,
+      severity: 'high',
+      location: finding.location,
+      problem: finding.description,
+    },
+  ]
+  const digest = createHash('sha256').update(JSON.stringify(findings)).digest('hex')
+  return {
+    binding: {
+      reported: true,
+      target,
+      head,
+      source,
+      destination,
+      destinationHead,
+      sameBranch: !merged,
+      merged,
+      origin,
+      digest,
+      count: 1,
+    },
+    findings,
+  }
+}
+
 export function fetchReviewedHead(repo, head, remote = reviewRemote(repo)) {
   if (!/^[a-f0-9]{40}$/.test(head)) throw Error('Invalid reviewed commit.')
   // The review snapshot has its own object database. Import only the verified
@@ -169,20 +262,25 @@ export function fetchReviewedHead(repo, head, remote = reviewRemote(repo)) {
 
 export function launch({ id, text, request, preview, history = [], autoPush = false }) {
   const { fix, ...expected } = preview
-  const routing = plan(id, text)
-  if (JSON.stringify(routing) !== JSON.stringify(expected) || !!routing.reviewFix !== !!fix)
+  const routing = plan(id, text, fix?.reported ? fix.target : undefined)
+  if (
+    JSON.stringify(routing) !== JSON.stringify(expected) ||
+    !!(routing.reviewFix || routing.reportedTarget) !== !!fix
+  )
     throw Error('The revision or permissions changed. Send a fresh request.')
   if (autoPush) {
-    if (autoPush !== true || !routing.write || routing.push || !canOfferPush(text))
+    if (autoPush !== true || fix?.merged || !routing.write || routing.push || !canOfferPush(text))
       throw Error('Automatic delivery is unavailable for this request.')
     routing.push = true
   }
   let remediation
   if (fix) {
-    const { binding, findings } = fixSource({ id, entry: fix.entry, target: fix.target }, true)
+    const { binding, findings } = fix.reported
+      ? reportedSource({ id, target: fix.target, text })
+      : fixSource({ id, entry: fix.entry, target: fix.target }, true)
     if (JSON.stringify(binding) !== JSON.stringify(fix))
       throw Error('The review changed after confirmation. Send a fresh request.')
-    fetchReviewedHead(project(id).repo, binding.head)
+    if (!binding.merged) fetchReviewedHead(project(id).repo, binding.head)
     remediation = { ...binding, findings }
   }
   const card = assign({

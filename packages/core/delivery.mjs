@@ -49,6 +49,7 @@ export function proposal(info, state, cards) {
     pr = sourcePR(info)
   } else if (
     fix &&
+    !fix.merged &&
     fix.head === info.head &&
     fix.source !== info.branch &&
     !/^(main|master|production|develop|release)$/i.test(fix.source)

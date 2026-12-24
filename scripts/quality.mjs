@@ -56,7 +56,7 @@ export function startQuality(info) {
     // Reviewer can close them, including a disputed original diagnosis.
     findings: (info.remediation?.findings || []).map((f, i) => ({
       id: 'PR' + (i + 1),
-      role: 'reviewer',
+      role: source?.reported ? 'user' : 'reviewer',
       title: f.title,
       location: f.location,
       proof: f.problem,
@@ -122,14 +122,16 @@ export function viewQuality(info, state, actor) {
     comparison: { before, current, files, incremental: !!last },
     ...(actor
       ? {
-          instructions: instructions(phase, info.pilot.fromReview),
+          instructions: instructions(phase, info.pilot.fromReview, info.remediation?.reported),
           next: q.next,
           requiredFindings: q.findings.filter((f) => f.status === 'open').map((f) => f.id),
         }
       : {}),
   }
 }
-function instructions(phase, fromReview) {
+function instructions(phase, fromReview, reported) {
+  if (phase === 'planning' && reported)
+    return 'Route the single user-reported defect to fix-bug once. Developer must reproduce it, then QA and independent Reviewer verify the fix. Keep the scope narrow. Report the actual delivery status.'
   if (phase === 'design')
     return 'Reproduce the bug or define feature probes. Complete with metadata.criteria, 1–12 objects {rule,source,probe}. Include negative and recovery tests. Cite authoritative sources.'
   if (phase === 'contract')

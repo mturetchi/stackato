@@ -12,8 +12,14 @@ export function QualityPanel({ quality: q, stale }: { quality: Quality; stale: b
         <Badge status={stale ? 'stale' : q.locked ? 'confirmed' : 'draft'} />
       </div>
       <p>
-        {q.fromReview ? 'Imported review findings' : q.deep ? 'Independent test design' : 'Standard checks'} ·{' '}
-        {q.criteria.length} {q.criteria.length === 1 ? 'criterion' : 'criteria'} ·{' '}
+        {q.findings.some((f) => f.role === 'user')
+          ? 'User-reported defect'
+          : q.fromReview
+            ? 'Imported review findings'
+            : q.deep
+              ? 'Independent test design'
+              : 'Standard checks'}{' '}
+        · {q.criteria.length} {q.criteria.length === 1 ? 'criterion' : 'criteria'} ·{' '}
         {q.risks.join(' · ') || 'Standard risk'}
       </p>
       {q.approved && (

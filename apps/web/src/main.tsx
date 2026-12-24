@@ -167,6 +167,19 @@ function Preview({
         : stage
   const [push, setPush] = useState(false)
   const [busy, setBusy] = useState(false)
+  function prepareFix() {
+    if (busy) return
+    setBusy(true)
+    action(async () => {
+      try {
+        await api('tasks/' + row.id + '/prepare-fix', {})
+        await client.invalidateQueries({ queryKey: ['thread'] })
+        await client.invalidateQueries({ queryKey: ['conversations'] })
+      } finally {
+        setBusy(false)
+      }
+    })
+  }
   function submit(allow: boolean) {
     setBusy(true)
     action(async () => {
@@ -191,7 +204,9 @@ function Preview({
   return (
     <div className="box preview">
       <div className="row">
-        <h3>{plan.fix ? 'Fix findings' : pretty(plan.suggested)}</h3>
+        <h3>
+          {plan.fix?.reported ? 'Fix reported defect' : plan.fix ? 'Fix findings' : pretty(plan.suggested)}
+        </h3>
         <Badge
           status={
             stage === 'confirm' ? 'confirmation required' : prFailure ? 'PR preparation failed' : status
@@ -229,13 +244,23 @@ function Preview({
           : plan.target || row.retryPr
             ? 'Atlassian MCP · PR #' + (plan.target?.prId ?? row.retryPr)
             : plan.fix
-              ? 'PR #' + plan.fix.target.prId + ' · ' + plan.fix.source + ' at ' + plan.fix.head.slice(0, 9)
+              ? 'PR #' +
+                plan.fix.target.prId +
+                ' · ' +
+                (plan.fix.merged ? 'Merged · ' + plan.fix.destination : plan.fix.source) +
+                ' at ' +
+                plan.fix.head.slice(0, 9)
               : plan.head.slice(0, 9)}
       </p>
       {plan.fix && (
         <p className="break-all">
-          {plan.fix.count} review findings attached.{' '}
-          {source ? (
+          {plan.fix.reported ? 'One user-reported defect. ' : plan.fix.count + ' review findings attached. '}
+          {plan.fix.merged ? (
+            <>
+              Developer will work on a new local branch from <strong>{plan.fix.destination}</strong>. No push
+              authorized.
+            </>
+          ) : source ? (
             <>
               Developer commits on <strong>{source}</strong>. Pushing updates PR #{plan.fix.target.prId}.
             </>
@@ -269,7 +294,7 @@ function Preview({
             Developer will have full host access, including files outside the repository, the network and Git
             credentials.
           </p>
-          {(plan.push || (plan.write && canOfferPush(row.text))) && (
+          {!plan.fix?.merged && (plan.push || (plan.write && canOfferPush(row.text))) && (
             <label className="flex items-center gap-2 mt-3">
               <input type="checkbox" checked={push} onChange={(e) => setPush(e.target.checked)} />
               {source ? (
@@ -299,11 +324,18 @@ function Preview({
           <p className="warning whitespace-pre-wrap">
             {blocked.result || blocked.failure || blocked.comment || 'Open the assignment for details.'}
           </p>
-          {!plan.write && (plan.target || /\b(?:PR|pull[ -]requests?)\b/i.test(row.text)) && (
-            <Button variant="secondary" onClick={reload}>
-              Load request for a fresh review
+          {row.canPrepareFix && blocked.role === 'orchestrator' && blocked.status === 'blocked' && (
+            <Button disabled={busy} onClick={prepareFix}>
+              {busy ? 'Checking PR revision…' : 'Prepare implementation'}
             </Button>
           )}
+          {!row.canPrepareFix &&
+            !plan.write &&
+            (plan.target || /\b(?:PR|pull[ -]requests?)\b/i.test(row.text)) && (
+              <Button variant="secondary" onClick={reload}>
+                Load request for a fresh review
+              </Button>
+            )}
         </div>
       )}
       {row.retryPr ? (
@@ -430,6 +462,7 @@ function App({ prefs }: { prefs: any }) {
   const detail = details.data
   const setup = agents.data?.filter((a) => a.ready && a.auth).length || 0
   const staff = agents.data || []
+  const attention = staff.find((a) => !a.ready) || staff.find((a) => !a.auth)
   const issue =
     error ||
     projects.error?.message ||
@@ -514,10 +547,6 @@ function App({ prefs }: { prefs: any }) {
       return
     }
     const text = request
-    if (!staff.find((a) => a.role === 'orchestrator')?.auth) {
-      configure()
-      return
-    }
     const req =
       pending.current?.text === text && pending.current.mode === mode
         ? pending.current
@@ -539,6 +568,10 @@ function App({ prefs }: { prefs: any }) {
         void client.invalidateQueries({ queryKey: ['conversations'] })
         void client.invalidateQueries({ queryKey: ['thread', req.conv] })
       } finally {
+        if (!setup || attention) {
+          void client.invalidateQueries({ queryKey: ['agents'] })
+          void client.invalidateQueries({ queryKey: ['health'] })
+        }
         setSending(false)
       }
     })
@@ -643,6 +676,18 @@ function App({ prefs }: { prefs: any }) {
             <div className="messages" ref={chat.messages}>
               {chatTurns(data).map(({ messages, request: r }, index) => {
                 const result = r?.card && r.card === key ? detail : undefined
+                if (r && data.requests.some((next) => next.plan.replaces === r.id))
+                  return (
+                    <details key={r.id} className="chat-turn" id={'request-' + r.id}>
+                      <summary>Previous read-only request · Replaced by an implementation proposal</summary>
+                      <p className="whitespace-pre-wrap">{r.text}</p>
+                      {r.card && (
+                        <Button variant="secondary" onClick={() => inspect(r.card!)}>
+                          View original assignment
+                        </Button>
+                      )}
+                    </details>
+                  )
                 return (
                   <section
                     className="chat-turn"
@@ -716,7 +761,7 @@ function App({ prefs }: { prefs: any }) {
                         }}
                         action={action}
                         inspect={inspect}
-                        settings={() => configure(staff.find((a) => !a.auth)?.role)}
+                        settings={() => configure(attention?.role)}
                       />
                     )}
                     {result?.review && (
@@ -750,13 +795,15 @@ function App({ prefs }: { prefs: any }) {
                     {result && (
                       <Delivery task={key} detail={result} key={key + result.deliveryPlan?.digest} />
                     )}
-                    {!result?.review && result?.cards.at(-1)?.result && (
-                      <div className="box">
-                        <h3>Assignment report</h3>
-                        <Stamp at={result.cards.at(-1)?.ended} />
-                        <p className="whitespace-pre-wrap mt-3">{result.cards.at(-1)?.result}</p>
-                      </div>
-                    )}
+                    {!result?.review &&
+                      result?.cards.at(-1)?.result &&
+                      result.cards.every((c) => c.status === 'done') && (
+                        <div className="box">
+                          <h3>Assignment report</h3>
+                          <Stamp at={result.cards.at(-1)?.ended} />
+                          <p className="whitespace-pre-wrap mt-3">{result.cards.at(-1)?.result}</p>
+                        </div>
+                      )}
                   </section>
                 )
               })}
@@ -777,8 +824,12 @@ function App({ prefs }: { prefs: any }) {
             )}
             {preview && (preview.write || preview.target || mode === 'task') && (
               <div className="px-4 pt-3 text-xs leading-5 opacity-80">
-                {preview.reviewFix ? 'Fix findings' : pretty(preview.suggested)} ·{' '}
-                {preview.write ? 'Edits and commits' : 'Read only'}
+                {preview.reportedTarget
+                  ? 'Fix reported defect · PR #' + preview.reportedTarget.prId
+                  : preview.reviewFix
+                    ? 'Fix findings'
+                    : pretty(preview.suggested)}{' '}
+                · {preview.write ? 'Edits and commits' : 'Read only'}
                 {preview.target && ' · Atlassian MCP · PR #' + preview.target.prId + ' · Latest revision'}
                 {preview.push ? ' · Reviewed push' : ''}
                 {preview.write ? ' · Confirmation required' : ''}
@@ -1076,11 +1127,15 @@ function App({ prefs }: { prefs: any }) {
               </>
             )}
             <div className="railbottom">
-              {setup < 8 ? (
+              {!agents.data ? (
+                <div className="setup">
+                  {agents.isPending ? 'Checking agents…' : 'Agent status unavailable'}
+                </div>
+              ) : setup < 8 ? (
                 <div className="setup">
                   <div className="flex items-center gap-2">
                     <Network size={16} />
-                    <strong>Agent setup</strong>
+                    <strong>Agents ready</strong>
                     <span className="ml-auto">{setup}/8</span>
                   </div>
                   <div className="meter">
@@ -1089,16 +1144,15 @@ function App({ prefs }: { prefs: any }) {
                     ))}
                   </div>
                   <p>
-                    {setup
-                      ? 'Check model access for the remaining agents.'
-                      : 'Connect OpenAI Codex to start working with your agents.'}
+                    {attention?.installationIssue ||
+                      (attention?.status === 'unauthenticated'
+                        ? 'Sign in to OpenAI Codex in Settings.'
+                        : attention?.status === 'rate-limited'
+                          ? 'OpenAI quota exhausted. Retry after the limit resets.'
+                          : 'Check model access for the remaining agents.')}
                   </p>
-                  <Button
-                    variant="secondary"
-                    className="w-full"
-                    onClick={() => configure(staff.find((a) => !a.auth)?.role)}
-                  >
-                    Set up agents <ArrowRight size={14} />
+                  <Button variant="secondary" className="w-full" onClick={() => configure(attention?.role)}>
+                    Agent settings <ArrowRight size={14} />
                   </Button>
                 </div>
               ) : (

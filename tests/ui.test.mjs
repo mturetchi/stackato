@@ -896,3 +896,162 @@ test('Fix findings previews start with Developer across all six projects in Engl
     'reviewer',
   ])
 })
+
+test('Sending hello refreshes managed instructions without changing login, permissions or local edits', async (t) => {
+  const { call, ws, launched } = await fixture(t)
+  const { profiles, tasks, read } = await import('../scripts/core.mjs')
+  const { copyFileSync, writeFileSync } = await import('node:fs')
+  const { agentDir, agentSkills, instructions, pluginDir, yaml, profileStatus } =
+    await import('../scripts/agents.mjs')
+  const { agents } = await import('../packages/core/workspace.mjs')
+  const role = 'orchestrator'
+  const name = 'stackato-' + role
+  const dir = join(profiles, name)
+  const dist = join(root, 'distributions', name)
+  const plugin = join(dir, 'plugins/stackato-guard')
+  const active = join(dir, 'SOUL.md')
+  const baseline = join(dist, 'SOUL.md')
+  mkdir(dist)
+  mkdir(plugin)
+  t.after(() => {
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(dist, { recursive: true, force: true })
+  })
+  const config = yaml(join(agentDir(role), 'config.yaml'))
+  save(join(dir, 'config.yaml'), config)
+  save(join(dir, 'distribution.yaml'), { ...yaml(join(agentDir(role), 'distribution.yaml')), source: dist })
+  save(join(plugin, 'runtime.json'), { tasks, role, worker: join(source, 'scripts/worker.mjs') })
+  for (const part of ['plugin.yaml', '__init__.py']) copyFileSync(join(pluginDir, part), join(plugin, part))
+  for (const skill of agentSkills(role)) {
+    mkdir(join(dir, 'skills', skill))
+    copyFileSync(join(source, 'skills', skill, 'SKILL.md'), join(dir, 'skills', skill, 'SKILL.md'))
+  }
+  const old = 'Previously installed instructions'
+  for (const file of [active, baseline]) writeFileSync(file, old)
+  const authFile = join(dir, 'auth.json')
+  save(authFile, { credential_pool: {} })
+  const originalAuth = read(authFile)
+  const originalConfig = read(join(dir, 'config.yaml'))
+  ws.agents = Workspace.prototype.agents.bind(ws)
+  ws.run = async (job, data) => {
+    assert.equal(job, 'agents')
+    return agents(data.sync).filter((a) => a.role === role)
+  }
+  ws.provider = async () => ({
+    status: 'authenticated',
+    inherited: true,
+    models: ['gpt-6.2-sol', 'gpt-6.3-astra'],
+  })
+  const initial = (await call('agents'))[0]
+  assert(initial.installed && initial.auth && !initial.ready)
+  assert.match(initial.installationIssue, /next request/)
+  assert.equal((await call('health')).installed, 1)
+  assert.equal(read(active), old)
+
+  const id = randomUUID()
+  await call('conversations', { id, project: 'vivai-va' })
+  const path = 'conversations/' + id
+  const send = (code = 200) =>
+    call(path + '/messages', { id: randomUUID(), text: 'hello', mode: 'auto' }, code)
+  await send()
+  assert.equal((await call(path)).requests.at(-1).stage, 'chat')
+  assert.equal(launched.length, 0)
+  assert.equal(read(active), instructions(role))
+  assert.equal(read(baseline), instructions(role))
+  assert.equal(read(authFile), originalAuth)
+  assert.equal(read(join(dir, 'config.yaml')), originalConfig)
+  assert.equal((await call('agents'))[0].ready, true)
+
+  writeFileSync(active, 'My local instructions')
+  assert.match((await send(400)).error, /Local SOUL.md/)
+  assert.equal(read(active), 'My local instructions')
+  for (const file of [active, baseline]) writeFileSync(file, old)
+  writeFileSync(join(plugin, 'plugin.yaml'), 'modified')
+  assert.equal(profileStatus(role, { sync: true }).ready, false)
+  assert.equal(read(active), old)
+})
+
+test('A blocked read-only finding can prepare one confirmed fix without replaying the report or starting work', async (t) => {
+  const { ws, call, launched } = await fixture(t)
+  const conversation = randomUUID(),
+    prior = randomUUID(),
+    key = randomUUID()
+  const project = 'vivai-va',
+    card = project + '~t_blocked'
+  const target = { workspaceId: 'team', repoId: 'app', prId: 228 }
+  const text =
+    'Blockers\nRequestLifecycleActivity.cs:948 — Valid stops disappear. Two callbacks and only one history entry.\n\nplease solve it isolately, fast, without high usage of tokens'
+  const path = 'conversations/' + conversation
+  await call('conversations', { id: conversation, project })
+  const insert = (id, body, plan, root) =>
+    ws.sql(
+      "INSERT INTO requests VALUES(?,?,?,?,?,?,?,'assigned',1,0,?,NULL)",
+      id,
+      conversation,
+      body,
+      project + ': ' + body,
+      'auto',
+      Date.now(),
+      JSON.stringify(plan),
+      root,
+    )
+  insert(prior, 'Review this PR', { target, write: false }, project + '~t_review')
+  insert(key, text, { suggested: 'verify-change', write: false, push: false }, card)
+  const run = ws.run
+  let merged = true
+  ws.run = async (job, data) => {
+    if (job === 'details')
+      return { write: false, cards: [{ id: card, status: 'blocked', role: 'orchestrator' }] }
+    if (job === 'reportedSource') {
+      assert.deepEqual(data, { id: project, target, text })
+      return {
+        binding: {
+          target,
+          head: 'b'.repeat(40),
+          source: 'VA-417',
+          destination: 'development',
+          reported: true,
+          sameBranch: !merged,
+          merged,
+          count: 1,
+        },
+      }
+    }
+    return run(job, data)
+  }
+  const prepare = 'tasks/' + key + '/prepare-fix'
+  const before = await call(path)
+  assert.equal(before.requests.at(-1).canPrepareFix, true)
+  await call(prepare, { push: true }, 400)
+  const [a, b] = await Promise.all([call(prepare, {}), call(prepare, {})])
+  assert.equal(a.id, b.id)
+  const rows = (await call(path)).requests
+  assert.equal(rows.length, 3)
+  assert.equal(rows[1].card, card)
+  const row = rows.at(-1)
+  assert.equal(row.stage, 'confirm')
+  assert.equal(row.plan.replaces, key)
+  assert.equal(row.plan.fix.merged, true)
+  assert.deepEqual(row.plan.roles, ['orchestrator', 'developer', 'qa', 'reviewer'])
+  assert.equal(row.plan.push, false)
+  assert.equal(launched.length, 0)
+  await call('tasks/' + row.id + '/confirm', { allow: true, push: false, autoPush: true }, 400)
+  await call('tasks/' + row.id + '/confirm', { allow: true, push: false })
+  assert.equal(launched.length, 1)
+  assert.equal(launched[0].text, text)
+  assert.equal(launched[0].preview.replaces, undefined)
+  assert.equal(launched[0].preview.fix.count, 1)
+  const { plan } = await import('../packages/core/workspace.mjs')
+  const { fix, ...expected } = launched[0].preview
+  assert.deepEqual(expected, plan(project, text, fix.target))
+  merged = false
+  await call(path + '/messages', { id: randomUUID(), mode: 'auto', text })
+  const current = (await call(path)).requests.at(-1)
+  assert.equal(current.stage, 'confirm')
+  assert(current.plan.fix.sameBranch)
+  await call('tasks/' + current.id + '/confirm', { allow: true, push: false }, 400)
+  assert.equal(launched.length, 1)
+  await call(path + '/messages', { id: randomUUID(), mode: 'auto', text: 'PR #229\n' + text }, 400)
+  insert(randomUUID(), 'Other PR', { target: { ...target, prId: 229 } }, project + '~t_other')
+  await call(path + '/messages', { id: randomUUID(), mode: 'auto', text }, 400)
+})

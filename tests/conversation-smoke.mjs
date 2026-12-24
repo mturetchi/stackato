@@ -913,8 +913,118 @@ try {
   await confirm.click()
   await branchConfirmed
   assert.deepEqual(branchConsent, { allow: true, push: false, autoPush: true, prSource: 'VA-417' })
+  // A failed inventory check must never navigate away from the current chat.
+  const healthy = staff[0]
+  staff[0] = {
+    ...healthy,
+    installed: true,
+    ready: false,
+    auth: false,
+    installationIssue: 'Local SOUL.md differs from the managed copy.',
+  }
+  await page.reload()
+  await page.getByText('Agents ready', { exact: true }).waitFor()
+  await input.fill('hello')
+  await input.press('Enter')
+  await page.getByText(/Orchestrator · Local SOUL.md/).waitFor()
+  assert.equal(await input.inputValue(), 'hello')
+  assert.equal(await page.getByRole('heading', { name: 'Settings' }).count(), 0)
+  staff[0] = healthy
+  const retry = page.waitForResponse((r) => r.url().endsWith('/' + saved.id + '/messages') && r.ok())
+  await input.press('Enter')
+  await retry
+  await page.getByText('All agents connected').waitFor()
+  await page.waitForFunction(() => document.querySelector('textarea')?.value === '')
+  for (let i = 0; i < 100 && ws.live.has(saved.id); i++) await wait(50)
+  assert.equal(ws.live.has(saved.id), false)
+  assert.equal(history.at(-2).text.endsWith('hello'), true)
+  const originalId = crypto.randomUUID()
+  const reportText = 'Stop.cs:42 — Only one event persisted.\nPlease solve it.'
+  const originalRow = {
+    id: originalId,
+    text: reportText,
+    at: today,
+    stage: 'assigned',
+    canPrepareFix: true,
+    card: 'feed-monitor~t_browser',
+    plan: { suggested: 'verify-change', roles: ['orchestrator', 'qa'], write: false, head: commit },
+  }
+  let prepared = false
+  await page.route('**/api/tasks/feed-monitor~t_browser', (route) =>
+    route.fulfill({
+      json: {
+        workflow: 'verify-change',
+        cards: [
+          {
+            id: originalRow.card,
+            root: originalRow.card,
+            card: 't_browser',
+            role: 'orchestrator',
+            status: 'blocked',
+            result: 'Needs implementation access.',
+          },
+        ],
+        write: false,
+        models: [],
+        required: [],
+        results: {},
+        commits: [],
+        checkpoints: [],
+        files: [],
+        head: commit,
+      },
+    }),
+  )
+  await page.route('**/api/conversations/' + saved.id, (route) =>
+    route.fulfill({
+      json: {
+        messages: [{ role: 'user', text: reportText, at: today + 10 }],
+        requests: prepared
+          ? [
+              originalRow,
+              {
+                id: fixId,
+                at: today + 1000,
+                text: reportText,
+                stage: 'confirm',
+                plan: {
+                  replaces: originalId,
+                  suggested: 'fix-bug',
+                  roles: ['orchestrator', 'developer', 'qa', 'reviewer'],
+                  write: true,
+                  push: false,
+                  fix: {
+                    target: { prId: 228 },
+                    head: commit,
+                    source: 'VA-417',
+                    destination: 'development',
+                    merged: true,
+                    reported: true,
+                    count: 1,
+                  },
+                },
+              },
+            ]
+          : [originalRow],
+        stream: '',
+      },
+    }),
+  )
+  await page.route('**/api/tasks/' + originalId + '/prepare-fix', (route) => {
+    prepared = true
+    return route.fulfill({ json: { id: fixId } })
+  })
+  await page.reload()
+  await page.getByRole('button', { name: 'Prepare implementation' }).click()
+  await page.getByRole('button', { name: 'Confirm implementation' }).waitFor()
+  await page.getByText(/Merged · development at/).waitFor()
+  await page.getByText(/One user-reported defect/).waitFor()
+  assert.equal(await page.getByText('Orchestrator blocked').count(), 0)
+  assert.equal(await page.locator('.preview input[type="checkbox"]').count(), 0)
+  assert.equal(await page.getByRole('button', { name: 'Confirm implementation' }).count(), 1)
+  console.log('Read-only blocker recovery on a merged PR stops at local implementation consent.')
   assert.deepEqual(errors, [])
-  console.log('Streaming, reload, separate push consent and follow-up passed.')
+  console.log('Streaming, consent, follow-up and in-chat recovery from a stale agent check passed.')
 } finally {
   await browser.close()
   await api.close()

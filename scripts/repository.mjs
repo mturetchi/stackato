@@ -157,7 +157,7 @@ export function pushApproved(info,state,card,destination=info.branch,lookup=read
   const fix=info.remediation
   let pr
   if(fix?.sameBranch||destination!==info.branch){
-    if(!fix||destination!==fix.source) throw Error('Unrecognized push destination.')
+    if(!fix||fix.merged||destination!==fix.source) throw Error('Unrecognized push destination.')
     pr=fix.sameBranch?sourcePR(info):{id:fix.target.prId,source:fix.source,url:reviewUrl(fix.target)}
     checkSource(info,{pr,base:info.head},lookup)
     validateCheckout(info)

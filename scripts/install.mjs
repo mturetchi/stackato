@@ -4,7 +4,7 @@ import { copyFileSync, existsSync, rmSync, readdirSync, writeFileSync, realpathS
 import { execFileSync } from 'node:child_process'
 import { source, tasks, home, profiles, roles, hermes, read, json, mkdir, register, readRegistry } from './core.mjs'
 
-import {agentDir,agentSkills,agentReady,pluginDir,yaml} from './agents.mjs'
+import {agentDir,agentSkills,agentReady,pluginDir,yaml,instructions} from './agents.mjs'
 import {mergeManaged} from './models.mjs'
 import {save} from './core.mjs'
 import {isDeepStrictEqual} from 'node:util'
@@ -43,7 +43,7 @@ for (const role of roles) {
   const desired=existing?mergeManaged(before,old,config):config
   mkdir(dir)
   copyFileSync(join(input,'distribution.yaml'),join(dir,'distribution.yaml'))
-  writeFileSync(join(dir,'SOUL.md'),read(join(input,'SOUL.md'))+'\n'+read(join(source,'policies/worker.md')))
+  writeFileSync(join(dir,'SOUL.md'),instructions(role))
   writeFileSync(join(dir,'config.yaml'),JSON.stringify(config,null,2)+'\n')
   const obsolete=[]
   const oldSkills=join(dir,'skills')
