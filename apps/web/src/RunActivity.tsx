@@ -182,9 +182,19 @@ function Handoff({ step }: { step: ActivityStep }) {
         {returned && <CornerDownLeft size={15} />}
         <Route step={step} />
         <span>
-          {returned ? 'Changes requested · Round ' + round : review ? 'Review requested' : 'Next assignment'}
+          {run?.authorizedAt
+            ? 'User authorized round ' + round
+            : returned
+              ? 'Changes requested · Round ' + round
+              : review
+                ? step.to === 'qa'
+                  ? 'Independent QA'
+                  : step.to === 'architect' || step.to === 'analyst'
+                    ? 'Escalation'
+                    : 'Review requested'
+                : 'Next assignment'}
         </span>
-        <Stamp at={step.ended} />
+        <Stamp at={run?.authorizedAt ?? step.ended} />
       </div>
       {(text || (returned ? 'No reason recorded.' : 'No summary recorded.'))
         .split(/\s+(?=F\d+:\s)/)
@@ -228,7 +238,7 @@ export function AgentTimeline({ detail, inspect }: { detail: Detail; inspect?: (
           <button className={'rail-handoff ' + latest.status} onClick={() => inspect(latest.card.id)}>
             <span>Latest handoff</span>
             <Route step={latest} />
-            <Stamp at={latest.ended} />
+            <Stamp at={latest.run?.authorizedAt ?? latest.ended} />
             {latest.text && <span className="rail-event">{latest.text}</span>}
           </button>
         )}

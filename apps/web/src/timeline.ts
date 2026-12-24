@@ -68,7 +68,7 @@ export function activitySteps({ cards, models = [] }: Pick<Detail, 'cards' | 'mo
     return attempts.map((run, i) => {
       const current = i === attempts.length - 1
       const role = run?.role || card.role
-      const outcome = run?.outcome
+      const outcome = run?.authorizedAt || run?.handoffTo === 'developer' ? 'changes_requested' : run?.outcome
       const status =
         outcome === 'changes_requested' || outcome === 'review_requested'
           ? outcome
@@ -77,7 +77,7 @@ export function activitySteps({ cards, models = [] }: Pick<Detail, 'cards' | 'mo
             : outcome || run?.status || 'ended'
       const to =
         outcome === 'review_requested'
-          ? 'reviewer'
+          ? run?.handoffTo || 'reviewer'
           : outcome === 'changes_requested'
             ? 'developer'
             : run?.ended && status === 'done'
@@ -99,7 +99,7 @@ export function activitySteps({ cards, models = [] }: Pick<Detail, 'cards' | 'mo
         ended: run?.ended ?? (!latest ? card.ended : undefined),
         text:
           run?.summary ||
-          (current && (status === 'blocked' || status === 'done')
+          (current && (status === 'blocked' || status === 'triage' || status === 'done')
             ? card.failure || (!runs.length || runs.length === 1 ? card.result || card.comment : undefined)
             : undefined),
       }

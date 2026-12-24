@@ -7,9 +7,10 @@ import { configure, codex, selectModel } from '../../scripts/models.mjs'
 import { EventEmitter } from 'node:events'
 import { home, mkdir, roles, source } from '../../scripts/core.mjs'
 import { plan, project } from '../../packages/core/workspace.mjs'
-import { followsFindings, resolveReview, reviewUrl } from '../../scripts/review.mjs'
+import { chooseReviewTarget, followsFindings, resolveReview, reviewUrl } from '../../scripts/review.mjs'
 import { bridge } from '../../packages/hermes-client/index.ts'
 import { NotificationCenter } from './notifications.ts'
+import { canOfferPush } from '../../packages/contracts/delivery.ts'
 import type { Agent, Line, Login, Provider } from '../../packages/contracts/index.ts'
 
 export const ui = join(home, 'ui')
@@ -32,10 +33,20 @@ export function work(job: string, data: Record<string, unknown> = {}): Promise<a
 }
 type Row = Record<string, any>
 function discussion(text: string) {
+  // A pasted conversation can contain questions or examples. Only ignore
+  // delimited quotes when the user adds a separate, direct review instruction.
+  const unquoted = text.replace(/"[^"]*"|[“„][^”]*”/gu, ' ')
+  if (
+    /\n[ \t]*(?:(?:please|te rog)[ \t,]+)?(?:re-?review|review|revizuie[șs]te|f[ăa] (?:un )?review)\b[^\n]*$/iu.test(
+      unquoted.trimEnd(),
+    )
+  )
+    text = unquoted
   return /[?]|\b(?:preview|example|exemplu|dry run|do not start|nu porni|(?:do not|don['’]?t|never|nu) (?:start |perform |fa |fă )?(?:a |un )?(?:code )?(?:re-?review|review|revizui\w*))\b/iu.test(
     text.replace(/https:\/\/bitbucket\.org\/\S+/gi, ''),
   )
 }
+const missingReviewTarget = 'This review has no PR attached. Send it again to load the current comparison.'
 export class Workspace {
   db: DatabaseSync
   notifications: NotificationCenter
@@ -300,6 +311,8 @@ export class Workspace {
       if (plan.fix) originals.set(wire, r.text)
       return { ...r, plan }
     })
+    const recovery = this.recoverableReview(c, requests.at(-1))
+    if (recovery) Object.assign(rows.at(-1)!, { retryPr: recovery.preview.target.prId })
     return {
       messages: messages.map((m: Line) => ({
         ...m,
@@ -312,6 +325,64 @@ export class Workspace {
       stream: '',
       ...this.live.get(id),
     }
+  }
+  // Only the original pre-launch target errors are safe to retry. Never
+  // replay an interrupted launch, a stale chat, or a request with write access.
+  private recoverableReview(c: Row, r?: Row) {
+    if (
+      !r ||
+      r.stage !== 'failed' ||
+      r.card ||
+      r.active ||
+      !r.requested ||
+      r.mode === 'chat' ||
+      ![chooseReviewTarget, missingReviewTarget].includes(r.error)
+    )
+      return
+    const old = JSON.parse(r.plan)
+    if (old.target || old.write || old.push || old.suggested !== 'review-change') return
+    try {
+      const next = this.prepare(c.project, r.text, c.id, 'task')
+      const target = next.preview.target
+      if (!target || next.preview.write || next.preview.push) return
+      const previous = this.one(
+        `SELECT id FROM requests WHERE conversation=? AND stage='assigned' AND card IS NOT NULL
+          AND mode!='chat' AND json_extract(plan,'$.target.workspaceId')=?
+          AND json_extract(plan,'$.target.repoId')=? AND json_extract(plan,'$.target.prId')=?`,
+        c.id,
+        target.workspaceId,
+        target.repoId,
+        target.prId,
+      )
+      if (previous) return { text: next.text, preview: { ...next.preview, target, chatModel: old.chatModel } }
+    } catch {
+      // Ambiguous targets still require a fresh selection.
+    }
+  }
+  async retry(key: string, retryPr?: number) {
+    if (retryPr != null) {
+      const row = this.one('SELECT * FROM requests WHERE id=?', key)
+      if (!row) throw Error('Unknown request.')
+      if (row.stage !== 'failed') return
+      const c = this.conversation(row.conversation)
+      const recovery = this.recoverableReview(c, row)
+      if (
+        !recovery ||
+        recovery.preview.target.prId !== retryPr ||
+        !this.sql(
+          `UPDATE requests SET wire=?,plan=?,stage='ready',error=NULL
+           WHERE id=? AND stage='failed' AND card IS NULL AND active=0
+             AND rowid=(SELECT max(rowid) FROM requests WHERE conversation=?)`,
+          c.project + ': ' + recovery.text,
+          JSON.stringify(recovery.preview),
+          key,
+          c.id,
+        ).changes
+      )
+        throw Error('The conversation or PR changed. Refresh before retrying.')
+      this.notify(c.id)
+    }
+    return this.schedule(key)
   }
   private reviewEntry(conversation: string, text: string) {
     const row = this.one(
@@ -476,12 +547,23 @@ export class Workspace {
       this.notify(c.id)
     }
   }
-  async confirm(key: string, allow: boolean, push: boolean) {
+  async confirm(key: string, allow: boolean, push: boolean, autoPush = false) {
     const r = this.one('SELECT * FROM requests WHERE id=?', key)
     if (!r) throw Error('Unknown request.')
     if (r.stage !== 'confirm') return { stage: r.stage }
-    if (allow && JSON.parse(r.plan).push !== push) throw Error('Confirm the exact requested permissions.')
-    this.sql("UPDATE requests SET stage=? WHERE id=? AND stage='confirm'", allow ? 'ready' : 'declined', key)
+    const plan = JSON.parse(r.plan)
+    if (allow && plan.push !== push) throw Error('Confirm the exact requested permissions.')
+    if (autoPush) {
+      if (!allow || !plan.write || plan.push || !canOfferPush(r.text))
+        throw Error('Automatic delivery is unavailable for this request.')
+      plan.autoPush = true
+    }
+    this.sql(
+      "UPDATE requests SET stage=?, plan=? WHERE id=? AND stage='confirm'",
+      allow ? 'ready' : 'declined',
+      JSON.stringify(plan),
+      key,
+    )
     this.notify(r.conversation)
     if (allow) await this.schedule(key)
     return { ok: true }
@@ -565,7 +647,7 @@ export class Workspace {
     )
     if (!r) return
     const c = this.conversation(r.conversation, true)
-    const { chatModel: _, ...preview } = JSON.parse(r.plan)
+    const { chatModel: _, autoPush, ...preview } = JSON.parse(r.plan)
     const staff = await this.agents()
     const missing = preview.roles.filter(
       (role: string) => !staff.some((a) => a.role === role && a.ready && a.auth),
@@ -607,7 +689,7 @@ export class Workspace {
         preview.suggested === 'review-change' &&
         this.prepare(c.project, r.text, c.id, 'task').preview.target
       )
-        throw Error('This review has no PR attached. Send it again to load the current comparison.')
+        throw Error(missingReviewTarget)
       const history = target
         ? this.all(
             `SELECT id,card FROM requests WHERE conversation=? AND rowid < (SELECT rowid FROM requests WHERE id=?)
@@ -626,6 +708,7 @@ export class Workspace {
         text: preview.fix ? r.text : r.wire.slice(prefix.length),
         request: key,
         preview,
+        autoPush,
         history,
       })
       this.sql(

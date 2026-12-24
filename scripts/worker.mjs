@@ -8,11 +8,29 @@ import {checkout,hostCommand} from './repository.mjs'
 import {board,git,json,roles,save} from './core.mjs'
 import {context,suggest,safeText,onboard} from './memory.mjs'
 import {required,verify,gate} from './verification.mjs'
-import {progress,route,file,event,addCard,refresh,selectSkills,deliver} from './workflows.mjs'
+import {progress,route,file,event,addCard,refresh,selectSkills,deliver,automaticCorrections} from './workflows.mjs'
 import {sandbox} from './workspace.mjs'
+import {viewQuality,qualityPhase,prepareContract,assess,assessment,recordAssessment,probeCommand} from './quality.mjs'
 
 function transition(info,state,actor,name,args){
   const {role,card,run}=actor
+  if(info.pilot && info.cards[card]==='developer'){
+    if(name==='kanban_request_changes')throw Error('Use assess and the selected pilot handoff to preserve the correct owner.')
+    if(name==='kanban_request_review'||name==='kanban_complete'){
+      const draft=assessment(state,actor)
+      if(name==='kanban_request_review'){
+        if(!['qa','reviewer','architect','analyst','developer'].includes(draft.next)||args.reviewer!=='stackato-'+draft.next)
+          throw Error('Follow the assessment decision: '+draft.next)
+        if(['qa','reviewer'].includes(draft.next)) gate(info,state,actor)
+        if(role==='developer'&&info.push&&git(checkout(info),'rev-parse','HEAD')===info.head)
+          throw Error('Commit the requested changes before delivery review.')
+        const why=state.corrections||draft.next==='architect'?'Repeated review failures':''
+        pinModel(info,card,modelFor(info,draft.next,why),run)
+        return
+      }
+      if(role!=='reviewer'||draft.next!=='approve') throw Error('Only the independent Reviewer can approve after assessment.')
+    }
+  }
   if(name==='kanban_request_review'){
     if(role!=='developer'||!info.write||args.reviewer!=='stackato-reviewer')
       throw Error('Developer must request independent review from stackato-reviewer.')
@@ -25,11 +43,17 @@ function transition(info,state,actor,name,args){
     state.handoff={card,run,fingerprint:state.fingerprint}
   }
   if(name==='kanban_request_changes'){
-    if(role!=='reviewer'||info.cards[card]!=='developer'||state.corrections>=2)
+    if(role!=='reviewer'||info.cards[card]!=='developer')
       throw Error('Cannot return this card. Block with the remaining defect.')
+    if(state.corrections>=automaticCorrections)
+      throw Error('Automatic corrections exhausted. Block with the remaining findings and reproduction steps. The user can authorize one more round in Stackato.')
     pinModel(info,card,modelFor(info,'developer',state.corrections?'Repeated review failures':''),run)
   }
   if(name!=='kanban_complete') return
+  if(['design','contract'].includes(qualityPhase(info,actor))){
+    prepareContract(info,state,actor,args.metadata)
+    return
+  }
   if(role==='developer') throw Error('Developer cannot complete an implementation. Request review.')
   if(role==='orchestrator'&&!state.routed) throw Error('Route to a specialist first.')
   if(role==='orchestrator'&&info.report===card){
@@ -72,6 +96,7 @@ function transition(info,state,actor,name,args){
   if(info.checkout) state.pending.commit=git(checkout(info),'rev-parse','HEAD')
 }
 function landed(info,state,actor,name){
+  if(info.pilot)recordAssessment(state,actor,name)
   if(name==='kanban_request_changes') state.corrections++
   if(name==='kanban_complete'&&state.pending?.run===actor.run&&state.pending.card===actor.card){
     state.approval=state.pending
@@ -86,8 +111,9 @@ function perform({id,root,actor,kind,name,args,rg}){
   const info=json(join(dirname(root),'task.json'))
   const {role,card,run}=actor
   const assigned=info.cards?.[card]
+  const pilotOwner=info.pilot&&assigned==='developer'&&['qa','analyst','architect'].includes(role)
   if(info.id!==id||root!==info.workspace||realpathSync(root)!==root||(!info.checkout&&!lstatSync(join(root,'.git')).isDirectory())||
-      !assigned||(assigned!==role&&!(assigned==='developer'&&role==='reviewer'))) throw Error('Card assignment rejected.')
+      !assigned||(assigned!==role&&!(assigned==='developer'&&role==='reviewer')&&!pilotOwner)) throw Error('Card assignment rejected.')
   const path=file(info,'state.json')
   let state=refresh(info)
   if(state.lastRun!==run&&kind!=='after'){
@@ -104,13 +130,19 @@ function perform({id,root,actor,kind,name,args,rg}){
     result={...context({...info,workspace:checkout(info)}),project:id,revision:info.head,action:info.workflow||info.action,
       comparison:info.comparison,previousReview:info.previousReview,untrustedPR:info.reviewContext,baseline:info.baseline,
       reviewFix:info.remediation,
+      recovery:info.recovery,
+      localReview:state.localReview?.fingerprint===state.fingerprint?state.localReview:undefined,
       stage:role==='orchestrator'?(info.report===card?'report':'intake'):'specialist',
       routing:role==='orchestrator'?info.intent:undefined,skills:selectSkills(info,role),
       mode:info.mode||'snapshot',branch:info.branch,autoPush:!!info.push,
       shell:role==='orchestrator'?'none':info.checkout&&role==='developer'?'host':'sandbox',
-      fingerprint:state.fingerprint,required:required(id),results:state.results,checkpoints:state.checkpoints.slice(-8),
-      restricted:state.restricted,corrections:state.corrections}
+      fingerprint:state.fingerprint,required:required(id,info),results:state.results,checkpoints:state.checkpoints.slice(-8),
+      quality:viewQuality(info,state,actor),
+      restricted:state.restricted,corrections:state.corrections,
+      authorizedRework:state.rework?.card===card?state.rework:undefined}
     if(info.action==='onboard-project'&&role==='architect') result.discovery=onboard(id,info.head,true)
+  }else if(name==='assess'){
+    result=assess(info,state,actor,args.assessment,automaticCorrections)
   }else if(name==='escalate'){
     const why=safeText(args.note)
     const choice=modelFor(info,role,why)
@@ -124,6 +156,7 @@ function perform({id,root,actor,kind,name,args,rg}){
     state.checkpoints.push({...actor,at:new Date().toISOString(),fingerprint:state.fingerprint,note:safeText(args.note)})
   }else if(name==='progress'&&role==='orchestrator'){
     result=progress(info,state)
+    if(info.pilot)result.quality=viewQuality(info,state,actor)
     if(info.report===card&&info.comparison){
       const db=join(homedir(),'.hermes/kanban/boards',board(info.id),'kanban.db')
       const review=reviewHandoff(reportFor(info,state,result.cards,db))
@@ -144,17 +177,26 @@ function perform({id,root,actor,kind,name,args,rg}){
   }else if(name==='workspace'){
     if(typeof args.command!=='string'||!args.command.trim()) throw Error('Supply a command.')
     const writable=info.write&&role==='developer'
+    const probe=qualityPhase(info,actor)==='verification' && args.note==='qa-test'
+    if(probe){
+      delete state.probe
+      delete state.quality.draft
+    }
     save(path,state)
     result=writable&&info.checkout?hostCommand(info,args.command,rg):
-      sandbox(checkout(info),writable,args.command,info.nuget,rg,info.checkout)
+      sandbox(checkout(info),writable,probe?probeCommand(info,args.command):args.command,info.nuget,rg,info.checkout)
     event(info,'workspace.finished',{...actor,status:result.status})
     if(writable){
       state=refresh(info)
       if(state.restricted) result.warning='Protected migration changed. Restore it before handoff.'
     }
+    if(probe&&result.status===0){
+      const selected=Number(result.output.trim().match(/QA_PASSED (\d+)$/)?.[1])
+      if(selected>0)state.probe={run,fingerprint:state.fingerprint,selected}
+    }else if(info.pilot&&role!=='qa'&&result.status===0)state.probe={run,fingerprint:state.fingerprint}
   }else if(name==='check'){
     if(!['qa','reviewer','developer'].includes(role)) throw Error('Check runner reserved for Developer, QA and Reviewer.')
-    if(!required(id).includes(args.check)) throw Error('Unknown project check.')
+    if(!required(id,info).includes(args.check)) throw Error('Unknown project check.')
     delete state.results[args.check]
     save(path,state)
     result=verify(info,args.check,actor)

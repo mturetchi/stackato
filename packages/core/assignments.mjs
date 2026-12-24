@@ -7,6 +7,7 @@ import { checkout, repository, validateCheckout } from '../../scripts/repository
 import { createFlow, resumeState } from '../../scripts/workflows.mjs'
 import { safeText } from '../../scripts/memory.mjs'
 import { attachPreviousReview } from './reports.mjs'
+import { pilot } from '../../scripts/quality-policy.mjs'
 
 export function assign({
   id,
@@ -49,6 +50,8 @@ export function assign({
   // The local preview revision is only a launch guard. Intake must see the actual PR head.
   const intent = (target || remediation) && routing ? { ...routing, head: input.head } : routing || undefined
   const info = { ...input, action, request, cards: {}, intent, uiRequest, remediation }
+  if (write && input.mode === 'worktree')
+    info.pilot = pilot(id, routing?.suggested || action, request, !!remediation || routing?.reviewFix)
   if (previous) info.previousReview = attachPreviousReview(info, previous)
   if (!uiRequest) console.log('Workspace:', checkout(info), info.branch || '')
   createFlow(info, options.hold)

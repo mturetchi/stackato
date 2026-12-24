@@ -8,7 +8,11 @@ import {git,mkdir,tasks,readRegistry} from './core.mjs'
 export const checkout=info=>info.checkout||info.workspace
 const commonDir=repo=>realpathSync(git(repo,'rev-parse','--path-format=absolute','--git-common-dir'))
 const branchName=repo=>git(repo,'branch','--show-current')
-function remoteIdentity(repo){
+// Use the same SSH endpoint as the read-only PR snapshot without rewriting the user's remote.
+export const originTransport = ['-c','url.git@ssh.bitbucket.org:.insteadOf=git@bitbucket.org:',
+  '-c','url.ssh://git@ssh.bitbucket.org/.insteadOf=ssh://git@bitbucket.org/',
+  '-c','url.ssh://git@ssh.bitbucket.org:.insteadOf=ssh://git@bitbucket.org:']
+export function remoteIdentity(repo){
   const urls=git(repo,'remote','get-url','--push','--all','origin').split('\n')
   const mirror=git(repo,'config','--type=bool','--default=false','--get','remote.origin.mirror')
   if(urls.length!==1||!urls[0]||mirror==='true')
@@ -59,7 +63,7 @@ export function hostCommand(info,command,rg){
 }
 
 // Push only the reviewed commit, even if another process moves the local branch.
-export function pushApproved(info,state,card){
+export function pushApproved(info,state,card,destination=info.branch){
   if(!info.checkout||info.cards[card]!=='developer'||state.approval?.card!==card||
      state.approval.role!=='reviewer'||state.approval.fingerprint!==state.fingerprint)
     throw Error('An independent approval of this Git candidate is required.')
@@ -71,9 +75,12 @@ export function pushApproved(info,state,card){
   git(repo,'merge-base','--is-ancestor',info.head,sha)
   const origin=remoteIdentity(repo)
   if(info.origin&&info.origin!==origin) throw Error('The origin push destination changed after task creation.')
-  const result=spawnSync('git',['-c','push.followTags=false','push','--porcelain','--no-force',
-    '--recurse-submodules=no','origin',sha+':refs/heads/'+info.branch],{cwd:repo,encoding:'utf8',
+  if(destination!==info.branch && (!info.remediation || destination!==info.remediation.source))
+    throw Error('Unrecognized push destination.')
+  git(repo,'check-ref-format','refs/heads/'+destination)
+  const result=spawnSync('git',[...originTransport,'-c','push.followTags=false','push','--porcelain','--no-force',
+    '--recurse-submodules=no','origin',sha+':refs/heads/'+destination],{cwd:repo,encoding:'utf8',
     env:{...process.env,GIT_TERMINAL_PROMPT:'0'},timeout:60000})
   if(result.status!==0) throw Error('Git push failed. Check SSH authentication, hooks, branch protection and remote history.')
-  return {remote:'origin',branch:info.branch,commit:sha,at:new Date().toISOString()}
+  return {remote:'origin',branch:destination,commit:sha,at:new Date().toISOString()}
 }

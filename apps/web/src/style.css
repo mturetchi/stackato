@@ -1868,3 +1868,22 @@ summary {
 }
 .flowstep-details { grid-column: 2 / -1; }
 .flowstep .badge { max-width: 76px; white-space: normal; text-align: center; }
+
+.quality {
+  overflow-wrap: anywhere;
+}
+.quality > * + * {
+  margin-top: 0.7rem;
+}
+.quality-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 8px;
+}
+.quality-metrics .inset {
+  margin: 0;
+}
+.quality-metrics strong {
+  font-size: 1.1rem;
+  color: var(--accent);
+}

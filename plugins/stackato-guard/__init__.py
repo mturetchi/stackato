@@ -13,7 +13,7 @@ import time
 CONFIG = json.loads(Path(__file__).with_name("runtime.json").read_text())
 TRANSITIONS = {"kanban_complete", "kanban_block", "kanban_request_review", "kanban_request_changes"}
 ALLOWED = TRANSITIONS | {"kanban_show", "kanban_comment", "kanban_heartbeat"}
-OPERATIONS = ["context", "workspace", "check", "checkpoint", "propose", "route", "progress", "escalate", "probe"]
+OPERATIONS = ["context", "workspace", "check", "checkpoint", "propose", "route", "progress", "escalate", "probe", "assess"]
 
 
 def _invoke(kind, name, args):
@@ -204,6 +204,8 @@ def after(tool_name="", args=None, result=None, **_):
 def register(ctx):
     properties = {key: {"type": "string"} for key in ["command", "check", "note", "source", "role", "workflow"]}
     properties["operation"] = {"type": "string", "enum": OPERATIONS}
+    properties["assessment"] = {"type": "object", "additionalProperties": True,
+                                "description": "Pilot evidence and findings in the format from context.quality.instructions."}
     schema = {"name": "stackato_task",
               "description": "Start with context. workspace uses the assigned checkout. Check context for host or sandbox access. check runs a named trusted check. "
                              "checkpoint saves a note. propose needs note and tracked source path. route takes a permitted workflow (legacy ask takes role). progress reads the assignment.",

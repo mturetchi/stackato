@@ -8,12 +8,18 @@ import { existsSync, readFileSync, realpathSync, lstatSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { execFileSync } from 'node:child_process'
 import { board, readRegistry, roles, profiles, git, read, json } from '../../scripts/core.mjs'
-import { effective } from '../../scripts/models.mjs'
+import { effective, modelFor, runKanbanAdapter } from '../../scripts/models.mjs'
 import { agentSkills, agentReady, yaml } from '../../scripts/agents.mjs'
-import { refresh, flows } from '../../scripts/workflows.mjs'
+import { refresh, flows, automaticCorrections } from '../../scripts/workflows.mjs'
 import { intent, mentioned } from '../../scripts/routing.mjs'
 import { checkout } from '../../scripts/repository.mjs'
 import { gate, required } from '../../scripts/verification.mjs'
+import { recoveryOffer } from '../../scripts/recovery.mjs'
+import { pilot, stages } from '../../scripts/quality-policy.mjs'
+import { viewQuality } from '../../scripts/quality.mjs'
+import { proposal, publishApproved } from './delivery.mjs'
+import { canOfferPush } from '../contracts/delivery.ts'
+import { qualityStats } from './quality-stats.mjs'
 import { assignment, assign, resume, dispatchBoard } from './assignments.mjs'
 
 export function project(id) {
@@ -74,11 +80,17 @@ export function plan(id, text) {
   const target = targetFor(p.repo, text)
   if (target && routing.write) throw Error('Review the PR first. Request implementation separately.')
 
+  const quality = pilot(id, routing.suggested, text, routing.reviewFix)
   return {
     ...routing,
     ...(target ? { target } : {}),
     head: git(p.repo, 'rev-parse', 'HEAD'),
-    roles: ['orchestrator', ...flows[routing.suggested], ...(routing.write ? ['reviewer'] : [])],
+    roles: [
+      'orchestrator',
+      ...stages(flows[routing.suggested], quality),
+      ...(quality?.deep ? ['qa'] : []),
+      ...(routing.write ? ['reviewer'] : []),
+    ],
   }
 }
 function priorReview(id, target, history) {
@@ -151,11 +163,16 @@ export function fetchReviewedHead(repo, head, remote = reviewRemote(repo)) {
   if (git(repo, 'rev-parse', head + '^{commit}') !== head) throw Error('Reviewed commit unavailable.')
 }
 
-export function launch({ id, text, request, preview, history = [] }) {
+export function launch({ id, text, request, preview, history = [], autoPush = false }) {
   const { fix, ...expected } = preview
   const routing = plan(id, text)
   if (JSON.stringify(routing) !== JSON.stringify(expected) || !!routing.reviewFix !== !!fix)
     throw Error('The revision or permissions changed. Send a fresh request.')
+  if (autoPush) {
+    if (autoPush !== true || !routing.write || routing.push || !canOfferPush(text))
+      throw Error('Automatic delivery is unavailable for this request.')
+    routing.push = true
+  }
   let remediation
   if (fix) {
     const { binding, findings } = fixSource({ id, entry: fix.entry, target: fix.target }, true)
@@ -193,6 +210,14 @@ function rows(id) {
       .prepare(
         `select id, title, assignee,status,model_override,provider_override,reasoning_effort, created_at, started_at, completed_at, created_by, workspace_path,body,
       (select ended_at from task_runs where task_id=t.id order by id desc limit 1) as ended,
+      (select case when r.outcome='blocked' and r.ended_at is not null and
+          (t.status='blocked' or (t.status='triage' and exists (
+            select 1 from task_events e where e.task_id=t.id and e.run_id=r.id
+              and e.kind='block_loop_detected' and json_valid(e.payload)
+              and json_extract(e.payload,'$.kind')='needs_input'
+              and json_extract(e.payload,'$.source_status')='review'
+          ))) then r.id end from task_runs r
+        where r.task_id=t.id order by r.id desc limit 1) as blocked_review,
       (select created_at from task_comments where task_id=t.id order by id desc limit 1) as comment_at,
       last_failure_error as failure, coalesce((select summary from task_runs where task_id=t.id and summary is not null order by id desc limit 1),result) as result,
       (select body from task_comments where task_id=t.id order by id desc limit 1) as comment
@@ -227,6 +252,25 @@ function summarize(id, list) {
   }))
 }
 export const cards = (id) => summarize(id, rows(id))
+export function scorecard(id) {
+  const samples = []
+  let unavailable = 0
+  const visited = new Set()
+  for (const task of rows(id)) {
+    if (visited.has(task.workspace_path)) continue
+    visited.add(task.workspace_path)
+    try {
+      const info = assignment(id, task)
+      if (!info.write) continue
+      const state = json(join(dirname(info.workspace), 'state.json'))
+      const runs = history(boardFile(id), info, state.checkpoints).filter((run) => run.run != null)
+      samples.push({ quality: state.quality, approval: state.approval, runs })
+    } catch {
+      unavailable++
+    }
+  }
+  return { ...qualityStats(samples), unavailable }
+}
 function locate(key) {
   const [id, card, extra] = key.split('~')
   if (extra !== undefined || !/^t_[\w-]+$/.test(card)) throw Error('Invalid assignment.')
@@ -238,7 +282,96 @@ function locate(key) {
     id,
     list.filter((r) => r.workspace_path === task.workspace_path),
   ).reverse()
-  return { task, info, group }
+  return { task, info, group, list }
+}
+function reworkOffer(info, state, task) {
+  if (
+    !info.write ||
+    !info.checkout ||
+    state.restricted ||
+    state.approval ||
+    state.delivery ||
+    !(state.corrections >= automaticCorrections) ||
+    !['blocked', 'triage'].includes(task?.status) ||
+    !(task.assignee === 'stackato-reviewer' || (info.pilot && task.assignee === 'stackato-qa')) ||
+    (info.pilot &&
+      (state.quality?.history.at(-1)?.next !== 'block' ||
+        state.quality.history.at(-1).run !== task.blocked_review)) ||
+    info.cards[task.id] !== 'developer' ||
+    state.handoff?.card !== task.id ||
+    state.handoff.fingerprint !== state.fingerprint ||
+    !task.blocked_review ||
+    task.blocked_review !== state.lastRun
+  )
+    return
+  const local = state.localReview
+  if (local?.blockedRun === task.blocked_review) {
+    if (
+      info.push ||
+      info.pilot ||
+      task.assignee !== 'stackato-reviewer' ||
+      local.card !== task.id ||
+      local.fingerprint !== state.fingerprint ||
+      state.handoff.run !== 'local-' + local.commit ||
+      git(checkout(info), 'rev-parse', 'HEAD') !== local.commit ||
+      git(checkout(info), 'status', '--porcelain')
+    )
+      return
+    gate(info, state, state.handoff)
+    const { commit, base, summary } = local
+    return {
+      key: info.id + '~' + task.id,
+      run: task.blocked_review,
+      fingerprint: state.fingerprint,
+      localReview: { commit, base, summary },
+    }
+  }
+  const recovery = recoveryOffer(info, task.id, task.blocked_review, state.fingerprint)
+  return { key: info.id + '~' + task.id, run: task.blocked_review, fingerprint: state.fingerprint, recovery }
+}
+export function authorizeRework({ key, confirm, push, run, fingerprint, recoveryDigest, reviewCommit }) {
+  const { info, task } = locate(key)
+  const state = refresh(info, false)
+  const offer = reworkOffer(info, state, task)
+  if (
+    confirm !== true ||
+    !offer ||
+    offer.localReview?.commit !== reviewCommit ||
+    offer.recovery?.digest !== recoveryDigest ||
+    offer.run !== run ||
+    offer.fingerprint !== fingerprint ||
+    !!info.push !== push
+  )
+    throw Error('The review or permissions changed. Refresh the assignment before authorizing another round.')
+  const selection = reviewCommit
+    ? undefined
+    : modelFor(info, 'developer', 'User authorized one additional correction')
+  try {
+    runKanbanAdapter('kanban-rework.py', {
+      board: board(info.id),
+      workspace: info.workspace,
+      card: task.id,
+      run,
+      fingerprint,
+      push,
+      selection,
+      recovery: offer.recovery,
+      reviewCommit,
+      corrections: state.corrections,
+    })
+  } catch {
+    if (reviewCommit)
+      throw Error('Could not resume independent review. Refresh the assignment and check its revision.')
+    throw Error(
+      'Could not return this review to Developer. Refresh and check the assignment and model overrides.',
+    )
+  }
+  try {
+    dispatchBoard(info.id)
+  } catch {
+    return { warning: (reviewCommit ? 'Reviewer' : 'Developer') + ' queued. Check gateway availability.' }
+  }
+  return { ok: true }
 }
 export function resumeCard({ key, text, allowWrite, push }) {
   const { info, task } = locate(key)
@@ -270,8 +403,12 @@ function changed(info) {
   const fresh = git(repo, 'ls-files', '--others', '--exclude-standard', '-z')
   return Array.from(new Set([...tracked.split('\0'), ...fresh.split('\0')].filter(Boolean)))
 }
+export function publish({ key, ...input }) {
+  const { info, group } = locate(key)
+  return publishApproved(info, group, input)
+}
 export function details(key) {
-  const { group, info } = locate(key)
+  const { group, info, list } = locate(key)
   const path = join(dirname(info.workspace), 'state.json')
   const previous = existsSync(path) ? json(path) : null
   const state = previous ? refresh(info, false) : {}
@@ -285,6 +422,14 @@ export function details(key) {
     if (!group.some((c) => c.card === approval?.card && c.status === 'done')) approval = null
   }
   const stale = !!previous && previous.fingerprint !== state.fingerprint
+  let deliveryPlan, deliveryIssue
+  if (approval && info.write && !stale) {
+    try {
+      deliveryPlan = proposal(info, state, group)
+    } catch {
+      deliveryIssue = 'Check the approved revision, branch and origin push destination.'
+    }
+  }
   const commits = info.checkout
     ? git(checkout(info), 'log', '-30', '--format=%h %s', info.head + '..HEAD', '--')
         .split('\n')
@@ -292,8 +437,8 @@ export function details(key) {
     : []
   return {
     cards: group,
-    review: reportFor(info, state, group, boardFile(info.id)),
-    models: history(boardFile(info.id), info, state.checkpoints),
+    review: info.pilot ? undefined : reportFor(info, state, group, boardFile(info.id)),
+    models: history(boardFile(info.id), info, state.checkpoints, profiles, state.quality?.history),
     workflow: info.workflow || info.action || 'review',
     branch: info.branch,
     mode: info.mode || 'snapshot',
@@ -304,10 +449,18 @@ export function details(key) {
     write: info.write,
     push: !!info.push,
     corrections: state.corrections || 0,
-    required: required(info.id),
+    rework: reworkOffer(
+      info,
+      state,
+      list.find((t) => t.id === state.handoff?.card && t.workspace_path === info.workspace),
+    ),
+    required: required(info.id, info),
+    quality: viewQuality(info, state),
     stale,
     results: state.results || {},
     approval,
+    deliveryPlan,
+    deliveryIssue,
     delivery: state.delivery,
     checkpoints: state.checkpoints || [],
     files: changed(info),

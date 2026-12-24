@@ -141,7 +141,7 @@ export function ReviewReport({
             {pr.source} → {pr.destination}
           </span>
         )}
-        <code>{detail.head.slice(0, 8)}</code>
+        <code>{(detail.approval?.commit || detail.head).slice(0, 8)}</code>
         <span>{detail.files.length} files</span>
         {pr?.verification === 'mcp-revisions' && <span>Git comparison · MCP-verified revisions</span>}
         <span>

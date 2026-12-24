@@ -140,7 +140,7 @@ function timeline(db, run, entries, compactionTimes = []) {
   const notes = db
     .prepare(
       `SELECT created_at,kind,payload FROM task_events WHERE task_id=? AND run_id=?
-    AND kind IN ('heartbeat','blocked') AND payload IS NOT NULL ORDER BY id`,
+    AND kind IN ('heartbeat','blocked','block_loop_detected') AND payload IS NOT NULL ORDER BY id`,
     )
     .all(run.task_id, run.id)
   for (const e of notes) {
@@ -150,7 +150,7 @@ function timeline(db, run, entries, compactionTimes = []) {
     } catch {
       continue
     }
-    if (e.kind === 'blocked' && data?.reason)
+    if ((e.kind === 'blocked' || e.kind === 'block_loop_detected') && data?.reason)
       events.push({ at: e.created_at * 1000, kind: 'blocked', text: note(data.reason) })
     if (data?.note) events.push({ at: e.created_at * 1000, kind: 'progress', text: note(data.note) })
   }
@@ -176,7 +176,15 @@ function timeline(db, run, entries, compactionTimes = []) {
 function runReport(db, run, role) {
   const outcome = run.outcome || undefined
   const summary = run.summary ? reportText(run.summary) : undefined
-  if (outcome !== 'changes_requested' || role !== 'reviewer' || !run.ended_at) return { outcome, summary }
+  if (!['reviewer', 'qa'].includes(role) || !run.ended_at) return { outcome, summary }
+  const authorization =
+    outcome === 'blocked' &&
+    db
+      .prepare(
+        "SELECT created_at FROM task_events WHERE task_id=? AND run_id=? AND kind='rework_authorized' LIMIT 1",
+      )
+      .get(run.task_id, run.id)
+  if (outcome !== 'changes_requested' && !authorization) return { outcome, summary }
   // Hermes comments do not carry a run ID. Match the card, author and time
   // window, excluding ambiguous same-second boundaries between two runs.
   const reviewNotes = db
@@ -192,7 +200,12 @@ function runReport(db, run, role) {
     .all(run.task_id, run.profile, run.started_at, run.ended_at, run.id)
     .reverse()
     .map((c) => ({ id: c.id, at: c.created_at * 1000, text: reportText(c.body) }))
-  return { outcome, summary, reviewNotes }
+  return {
+    outcome,
+    summary,
+    reviewNotes,
+    ...(authorization && { authorizedAt: authorization.created_at * 1000 }),
+  }
 }
 
 function reportText(value) {
@@ -212,7 +225,7 @@ function reportText(value) {
     .join('\n')
 }
 
-export function history(file, info, checkpoints = [], root = profiles) {
+export function history(file, info, checkpoints = [], root = profiles, assessments = []) {
   const events = activityLog(info, checkpoints)
   const decisions = info.modelHistory || []
   const db = new DatabaseSync(file, { readOnly: true })
@@ -243,6 +256,7 @@ export function history(file, info, checkpoints = [], root = profiles) {
         : undefined
       const { compactionTimes, ...metrics } = sessionMetrics(role, r.session, info.workspace, root)
       const activity = timeline(db, r, events.get(r.task_id + ':' + r.id + ':' + role) || [], compactionTimes)
+      const decisionTarget = assessments.find((a) => a.run === r.id && a.card === r.task_id)?.next
       entries.push({
         provider: 'unknown',
         model: 'Unknown',
@@ -257,6 +271,7 @@ export function history(file, info, checkpoints = [], root = profiles) {
         error,
         ...metrics,
         ...runReport(db, r, role),
+        ...(decisionTarget && roles.includes(decisionTarget) ? { handoffTo: decisionTarget } : {}),
         status: r.status,
         ended: r.ended_at ? r.ended_at * 1000 : undefined,
         heartbeat: r.last_heartbeat_at ? r.last_heartbeat_at * 1000 : undefined,
