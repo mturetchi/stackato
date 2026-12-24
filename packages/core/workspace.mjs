@@ -12,7 +12,7 @@ import { effective, modelFor, runKanbanAdapter } from '../../scripts/models.mjs'
 import { agentSkills, agentReady, yaml } from '../../scripts/agents.mjs'
 import { refresh, flows, automaticCorrections } from '../../scripts/workflows.mjs'
 import { intent, mentioned } from '../../scripts/routing.mjs'
-import { checkout } from '../../scripts/repository.mjs'
+import { checkout, sourceOrigin } from '../../scripts/repository.mjs'
 import { gate, required } from '../../scripts/verification.mjs'
 import { recoveryOffer } from '../../scripts/recovery.mjs'
 import { pilot, stages } from '../../scripts/quality-policy.mjs'
@@ -83,6 +83,7 @@ export function plan(id, text) {
   const quality = pilot(id, routing.suggested, text, routing.reviewFix)
   return {
     ...routing,
+    ...(routing.reviewFix ? { allowed: ['fix-bug'] } : {}),
     ...(target ? { target } : {}),
     head: git(p.repo, 'rev-parse', 'HEAD'),
     roles: [
@@ -123,7 +124,10 @@ export function fixSource({ id, entry, target }, verifyRemote = false) {
     entry,
     target,
     head: info.head,
+    sameBranch: true,
     source: info.comparison.source,
+    destination: info.comparison.destination,
+    origin: sourceOrigin(repo, info.comparison.source, info.comparison.destination),
     count: findings.length,
     digest: createHash('sha256').update(evidence).digest('hex'),
   }
@@ -469,11 +473,15 @@ export function details(key) {
 }
 export function diff(key, file) {
   const { info } = locate(key)
+  return fileDiff(info, file)
+}
+export function fileDiff(info, file) {
   const root = checkout(info)
+  const trackedEnv = file === '.env' && info.reviewRootEnv && !info.checkout && !info.write && !info.working
   if (
     !changed(info).includes(file) ||
     file.split('/').includes('..') ||
-    /(^|\/)(\.env.*|credentials\.json|auth\.json|[^/]+\.(?:pem|key|pfx))$/i.test(file)
+    (!trackedEnv && /(^|\/)(\.env.*|credentials\.json|auth\.json|[^/]+\.(?:pem|key|pfx))$/i.test(file))
   )
     throw Error('File unavailable for preview.')
   const path = join(root, file)

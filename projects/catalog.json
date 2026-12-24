@@ -17,6 +17,7 @@
   },
   "vivai-chat": {
     "directory": "chatgroupmoderator",
+    "reviewRootEnv": true,
     "brief": "Vivai Chat. Read AGENTS.md, docs/project/architecture-overview.md and applicable local skills. Protect DiscussionBot.Persistence/Migrations and ChatBotDbContextModelSnapshot.cs, including generation. Hand off the exact developer command. Check cache concurrency, duplicate effects, Temporal compatibility and affected E2E case IDs. For Jira use docs/project/runbooks/jira-to-pr.md as guidance only. Target development for PR work. Native review and validated Affected Areas remain separate requirements."
   },
   "vivai-va": {

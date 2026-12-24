@@ -1,12 +1,11 @@
 import { createHash } from 'node:crypto'
-import { execFileSync } from 'node:child_process'
 import { mkdirSync, rmdirSync } from 'node:fs'
 import { git } from '../../scripts/core.mjs'
-import { checkout, remoteIdentity, originTransport } from '../../scripts/repository.mjs'
+import { checkout, remoteIdentity, sourcePR, validateCheckout } from '../../scripts/repository.mjs'
 import { bitbucketOrigin, reviewUrl } from '../../scripts/review.mjs'
 import { gate } from '../../scripts/verification.mjs'
 import { deliver, file, refresh } from '../../scripts/workflows.mjs'
-import { readPullRequest } from '../hermes-client/atlassian.mjs'
+export { checkSource } from '../../scripts/repository.mjs'
 
 // The browser can select only a server-proposed destination. Never accept a ref or URL as input.
 export function proposal(info, state, cards) {
@@ -45,7 +44,10 @@ export function proposal(info, state, cards) {
   if (info.origin && info.origin !== origin) throw Error('The origin push destination changed.')
   let pr
   const fix = info.remediation
-  if (
+  if (fix?.sameBranch) {
+    validateCheckout(info)
+    pr = sourcePR(info)
+  } else if (
     fix &&
     fix.head === info.head &&
     fix.source !== info.branch &&
@@ -77,35 +79,6 @@ export function proposal(info, state, cards) {
   return { ...plan, digest }
 }
 
-export function checkSource(info, plan, lookup = readPullRequest) {
-  if (!plan.pr) throw Error('No verified pull request source for this assignment.')
-  const { target } = info.remediation
-  const repo = target.workspaceId + '/' + target.repoId
-  const pr = lookup(target, true)
-  if (
-    pr.state !== 'OPEN' ||
-    pr.id !== plan.pr.id ||
-    pr.url !== plan.pr.url ||
-    pr.sourceRepo !== repo ||
-    pr.destinationRepo !== repo ||
-    pr.source !== plan.pr.source ||
-    !pr.destination ||
-    pr.destination === pr.source ||
-    !/^[a-f0-9]{12,40}$/.test(pr.head) ||
-    !plan.base.startsWith(pr.head)
-  )
-    throw Error('The PR changed or closed. Review the latest revision before pushing.')
-  const ref = 'refs/heads/' + pr.source
-  const head = execFileSync('git', [...originTransport, 'ls-remote', '--refs', 'origin', ref], {
-    cwd: checkout(info),
-    stdio: 'pipe',
-    encoding: 'utf8',
-    timeout: 20000,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
-  }).trim()
-  if (head !== plan.base + '\t' + ref) throw Error('The PR source moved. Review its latest revision first.')
-}
-
 export function publishApproved(info, cards, { digest, destination, confirm }) {
   const lock = file(info, 'publish.lock')
   try {
@@ -118,10 +91,12 @@ export function publishApproved(info, cards, { digest, destination, confirm }) {
     const plan = proposal(info, state, cards)
     if (!plan || confirm !== true || digest !== plan.digest || !['branch', 'pr'].includes(destination))
       throw Error('This delivery proposal is no longer valid. Refresh and check the approval.')
-    if (destination === 'pr') checkSource(info, plan)
+    if (destination === 'pr' && !plan.pr) throw Error('No verified PR source.')
+    if (info.remediation?.sameBranch && destination !== 'pr')
+      throw Error('This assignment can only update its original PR.')
     const branch = destination === 'pr' ? plan.pr.source : plan.branch
     const pinned = { ...info, origin: remoteIdentity(checkout(info)) }
-    // Revalidate the exact checkout and origin after the network round trip.
+    // Bind manual consent to the displayed proposal. The shared push path checks the live PR.
     if (proposal(pinned, refresh(pinned, false), cards)?.digest !== digest)
       throw Error('The candidate or remote changed.')
     const result = deliver(pinned, state, state.approval.card, branch)

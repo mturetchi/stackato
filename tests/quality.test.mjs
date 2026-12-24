@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -219,4 +220,61 @@ test('Each attached PR finding requires its own independent decision', (t) => {
   assert.equal(stats.fixed, 1)
   assert.equal(stats.reworkFixes, 0)
   assert.equal(stats.roles[0].raised, 0)
+})
+
+test('A fix starts from pinned PR findings without a design review or a second correction for consultation', (t) => {
+  const { info, state } = fixture(t)
+  const findings = [{ title: 'Missing label', severity: 'medium', location: 'ui.ts:1', problem: 'Blank row' }]
+  info.remediation = {
+    target: { prId: 228 },
+    head: info.head,
+    findings,
+    count: 1,
+    digest: createHash('sha256').update(JSON.stringify(findings)).digest('hex'),
+  }
+  const legacy = info.pilot
+  info.pilot = pilot(info.id, 'fix-bug', 'Please fix these review findings.', true)
+  assert.deepEqual(stages([], info.pilot), ['developer'])
+  const q = (state.quality = startQuality(info))
+  assert(q.locked && !q.approved)
+  assert.deepEqual(viewQuality(info, state, { role: 'developer', card: 'i' }).requiredFindings, ['PR1'])
+  const actor = { role: 'developer', card: 'i', run: 4 }
+  const input = { escalate: 'architect', reason: 'Which component owns the label?' }
+  assert.throws(
+    () => assess(info, state, actor, { ...input, escalate: 'reviewer' }, 2),
+    /Analyst or Architect/,
+  )
+  assert.equal(assess(info, state, actor, input, 2).next, 'architect')
+  recordAssessment(state, actor, 'kanban_request_review')
+  const specialist = { role: 'architect', card: 'i', run: 5 }
+  assert.equal(assess(info, state, specialist, { recommendation: 'Use the presenter.' }, 2).next, 'developer')
+  recordAssessment(state, specialist, 'kanban_request_review')
+  assert.equal(state.corrections, 0)
+  assert.throws(() => assess(info, state, { ...actor, run: 6 }, input, 2), /Already consulted/)
+  assert.equal(qualityStats([{ quality: q, runs: [] }]).rounds, 0)
+  assert.throws(() => startQuality({ ...info, head: 'c'.repeat(40) }), /original findings/)
+  assert.throws(
+    () => startQuality({ ...info, remediation: { ...info.remediation, findings: [] } }),
+    /original findings/,
+  )
+  findings[0].title = 'Modified'
+  assert.throws(() => startQuality(info), /original findings/)
+  assert.equal(startQuality({ ...info, pilot: legacy }).locked, false)
+})
+
+test('An unresolved imported issue goes directly to Developer once, then escalates if repeated', (t) => {
+  const { info, state, q } = fixture(t)
+  lock({ info, state })
+  info.pilot.fromReview = true
+  q.findings.push({ id: 'PR1', role: 'reviewer', status: 'open', returns: 0 })
+  q.history.push({ next: 'reviewer', fingerprint: 'a', run: 5 })
+  const actor = { role: 'reviewer', card: 'i', run: 6 }
+  const input = {
+    ...report,
+    reassessment: [{ id: 'PR1', status: 'open', proof: 'The example still fails.' }],
+  }
+  assert.equal(assess(info, state, actor, input, 2).next, 'developer')
+  recordAssessment(state, actor, 'kanban_request_review')
+  q.history.push({ next: 'reviewer', fingerprint: 'a', run: 8 })
+  assert.equal(assess(info, state, { ...actor, run: 9 }, input, 2).next, 'architect')
 })

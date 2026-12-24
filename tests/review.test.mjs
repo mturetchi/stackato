@@ -15,9 +15,11 @@ import {
   requiresComparison,
 } from '../scripts/review.mjs'
 import { resume } from '../packages/core/assignments.mjs'
+import { fileDiff } from '../packages/core/workspace.mjs'
+import { snapshot as exportSnapshot } from '../scripts/snapshot.mjs'
 
 const url = 'https://bitbucket.org/team/project/pull-requests/39'
-function fixture(t) {
+function fixture(t, files = {}, initial = {}) {
   const repo = mkdtempSync(join(tmpdir(), 'stackato-pr-'))
   t.after(() => rmSync(repo, { recursive: true, force: true }))
   git(repo, 'init', '-q', '-b', 'main')
@@ -30,10 +32,12 @@ function fixture(t) {
     git(repo, 'commit', '-qm', 'fixture')
     return git(repo, 'rev-parse', 'HEAD')
   }
+  for (const [name, body] of Object.entries(initial)) commit(name, body)
   const base = commit('file', 'old\n')
   git(repo, 'switch', '-qc', 'feature')
   commit('file', 'edited\n')
-  const head = commit('new', 'new\n')
+  let head = commit('new', 'new\n')
+  for (const [name, body] of Object.entries(files)) head = commit(name, body)
   git(repo, 'switch', '-q', 'main')
   const destination = commit('main-only', 'different\n')
   const pr = {
@@ -45,9 +49,9 @@ function fixture(t) {
     diff: execFileSync('git', ['diff', base, head], { cwd: repo, encoding: 'utf8' }),
   }
   const target = targetFor(repo, url)
-  function snapshot(change = {}) {
+  function snapshot(change = {}, project = 'example') {
     return reviewSnapshot(
-      'example',
+      project,
       repo,
       target,
       {},
@@ -108,6 +112,7 @@ test('Reject ambiguous, cross-project, missing, stale, closed and unsafe compari
 import {
   attachPreviousReview,
   validateReassessment,
+  validateCoverage,
   buildReport,
   commentStatus,
   postFinding,
@@ -560,4 +565,87 @@ test('A reviewed commit can seed a new worktree without moving the registered br
   assert.equal(git(local, 'branch', '--show-current'), 'main')
   assert.equal(existsSync(join(local, '.git/FETCH_HEAD')), false)
   assert.throws(() => fetchReviewedHead(local, 'bad', repo))
+})
+
+test('A tracked addition ignored by the branch is visible in the private diff', (t) => {
+  const { snapshot, repo } = fixture(t, { '.gitignore': '*.png\n', 'icon.png': Buffer.from([0, 2, 4]) })
+  const info = snapshot()
+  assert.equal(info.comparison.files, 4)
+  assert.equal(info.comparison.excluded, undefined)
+  assert.match(git(info.workspace, 'diff', '--name-only'), /icon\.png/)
+  assert.equal(git(repo, 'status', '--porcelain', '--untracked-files=no'), '')
+  assert.throws(() => validateCoverage(info.comparison, 'incomplete'), /reserved/)
+})
+
+test('Withheld .env permits findings but never full approval or disclosure', (t) => {
+  const { snapshot } = fixture(t, { '.env': 'EXAMPLE=synthetic-only\n' })
+  const info = snapshot()
+  assert.equal(info.comparison.files, 3)
+  assert.deepEqual(info.comparison.excluded, ['.env'])
+  assert.equal(existsSync(join(info.workspace, '.env')), false)
+  assert.equal(git(info.workspace, 'ls-files', '--', '.env'), '')
+  assert(!JSON.stringify(info).includes('synthetic-only'))
+  assert.throws(() => validateCoverage(info.comparison, 'approve'), /unavailable/)
+  for (const verdict of ['incomplete', 'changes-required']) validateCoverage(info.comparison, verdict)
+  const data = {
+    verdict: 'incomplete',
+    findings: [],
+    revision: info.head,
+    base: info.baseline,
+    comparison_sha256: info.comparison.sha256,
+    fingerprint: 'same',
+  }
+  const report = buildReport(info, { fingerprint: 'same' }, { data })
+  assert.equal(report.verdict, 'incomplete')
+  assert.match(report.limits[0], /\.env/)
+  assert.equal(report.current, true)
+  assert.equal(buildReport(info, {}, { data: { verdict: 'approve' } }).verdict, 'incomplete')
+})
+
+test('A protected .env exception cannot hide other missing paths', (t) => {
+  const { snapshot } = fixture(t, { '.env': 'EXAMPLE=x', '.gitattributes': 'new export-ignore\n' })
+  assert.throws(() => snapshot(), /snapshot mismatch/)
+})
+
+test('Vivai Chat compares committed root .env revisions and anchors findings at changed lines', (t) => {
+  const before = 'KEYCLOAK_VERSION=26.2.5\n'
+  const after = 'KEYCLOAK_VERSION=26.8.2\n'
+  const { snapshot, repo, base, head } = fixture(t, { '.env': after }, { '.env': before })
+  writeFileSync(join(repo, '.env'), 'LOCAL_OVERRIDE=never-export\n')
+  const info = snapshot({}, 'vivai-chat')
+  assert.equal(info.comparison.files, 3)
+  assert.equal(info.comparison.excluded, undefined)
+  validateCoverage(info.comparison, 'approve')
+  assert.deepEqual(fileDiff(info, '.env'), { file: '.env', original: before, modified: after })
+  const data = {
+    verdict: 'changes-required',
+    revision: head,
+    base,
+    fingerprint: 'same',
+    comparison_sha256: info.comparison.sha256,
+    findings: [{ location: '.env:1', finding: 'Check version compatibility', title: 'Mismatch' }],
+  }
+  const report = buildReport(info, { fingerprint: 'same' }, { data })
+  assert.deepEqual(report.findings[0].anchor, { path: '.env', line: 1 })
+  assert.deepEqual(snapshot().comparison.excluded, ['.env'])
+  assert.throws(() => fileDiff({ ...info, write: true }, '.env'), /unavailable/)
+  assert.throws(() => fileDiff({ ...info, reviewRootEnv: false }, '.env'), /unavailable/)
+  const local = exportSnapshot('vivai-chat', repo, { base, working: true }, join(repo, 'copies'))
+  assert(!existsSync(join(local.workspace, '.env')))
+  assert.equal(readFileSync(join(repo, '.env'), 'utf8'), 'LOCAL_OVERRIDE=never-export\n')
+})
+
+test('Tracked .env additions survive ignore rules and review access does not extend to .env.local', (t) => {
+  const { snapshot, repo, base } = fixture(
+    t,
+    { '.gitignore': '.env*\n', '.env': 'MODE=test\n' },
+    { '.env.local': 'LOCAL=private\n' },
+  )
+  const info = snapshot({}, 'vivai-chat')
+  assert.equal(fileDiff(info, '.env').modified, 'MODE=test\n')
+  assert(!existsSync(join(info.workspace, '.env.local')))
+  symlinkSync('file', join(repo, '.env'))
+  git(repo, 'add', '-f', '.env')
+  git(repo, 'commit', '-qm', 'symlink')
+  assert.throws(() => exportSnapshot('vivai-chat', repo, { base }, join(repo, 'copies')), /regular tracked/)
 })

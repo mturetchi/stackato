@@ -61,8 +61,9 @@ stackato push feed-monitor CARD_ID
 ```
 
 - The default creates a linked Git worktree at committed HEAD on a new `codex/stackato-…` branch. It shares Git history, remotes and branches with the registered repository. Use `--branch NAME` for a new named branch. Inspect worktrees with `git worktree list`.
+- In the desktop app, **Fix findings** uses an isolated local clone on the reviewed PR source branch. An authorized push updates the same PR after independent approval and a fresh check of the remote branch. Existing assignments keep their original destinations.
 - `--in-place` uses the registered checkout on its current branch, including existing changes. Avoid concurrent edits. Confirm the active branch before using it. Changing branches stops the assignment. Use `stackato path PROJECT CARD_ID` to locate the actual working directory.
-- Add `--push` to have Stackato push the approved commit to the same branch name on origin. Stackato requires a clean candidate, an unchanged destination, registered passing checks and independent review. It never force-pushes. Check the implementation card's delivery status separately from Kanban completion. To retry or publish an approved local commit, use `stackato push PROJECT CARD_ID`.
+- Add `--push` to have Stackato push the approved commit to the same branch name on origin. Stackato requires a clean candidate, an unchanged destination, registered passing checks and independent review. PR updates require a fast-forward from the exact reviewed tip, guarded by an explicit Git lease. Check the implementation card's delivery status separately from Kanban completion. To retry or publish an approved local commit, use `stackato push PROJECT CARD_ID`.
 - The Developer is instructed to commit locally and leave delivery to Stackato after independent approval. Direct shell commands operate with your own permissions and can bypass the automatic review gate. Reviewers and QA retain read-only workspace access. No automatic merge or deployment is configured.
 - `--snapshot` keeps the original offline Developer workflow. Existing cards retain their original permissions. `ask` routes read-only requests.
 

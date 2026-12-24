@@ -549,7 +549,14 @@ test('Fix these observations carries the prior review without granting edits or 
     if (job !== 'fixSource') return run(job, data)
     assert.deepEqual(data, { id: project, entry: { id: previous, card }, target })
     return {
-      binding: { entry: data.entry, target, head: 'a'.repeat(40), source: 'VA-413', count: 1 },
+      binding: {
+        entry: data.entry,
+        target,
+        head: 'a'.repeat(40),
+        source: 'VA-413',
+        sameBranch: true,
+        count: 1,
+      },
       findings: [
         {
           title: 'Missing status',
@@ -579,10 +586,20 @@ test('Fix these observations carries the prior review without granting edits or 
   assert.equal(row.plan.push, false)
   assert.equal(thread.messages.at(-2).text, input.text)
   assert.equal(row.wire, undefined)
-  assert.match(ws.one('SELECT wire FROM requests WHERE id=?', input.id).wire, /Missing status/)
+  assert.deepEqual(row.plan.roles, ['orchestrator', 'developer', 'qa', 'reviewer'])
+  assert.deepEqual(row.plan.allowed, ['fix-bug'])
+  const wire = ws.one('SELECT wire FROM requests WHERE id=?', input.id).wire
+  assert.match(wire, /Confirm implementation/)
+  assert.doesNotMatch(wire, /Correct mapping and push/)
+  const { intent } = await import('../scripts/routing.mjs')
+  const parsed = intent(project, readRegistry()[project], wire)
+  assert(parsed.write && parsed.reviewFix && !parsed.push)
   assert.equal(launched.length, 0)
   await call('tasks/' + input.id + '/confirm', { allow: true, push: true }, 400)
-  await call('tasks/' + input.id + '/confirm', { allow: true, push: false })
+  await call('tasks/' + input.id + '/confirm', { allow: true, push: false, autoPush: true }, 400)
+  await call('tasks/' + input.id + '/confirm', { allow: true, push: false, prSource: 'other' }, 400)
+  assert.equal(launched.length, 0)
+  await call('tasks/' + input.id + '/confirm', { allow: true, push: false, prSource: 'VA-413' })
   assert.equal(launched.length, 1)
   assert.equal(launched[0].text, input.text)
   assert.equal(launched[0].preview.fix.entry.id, previous)
@@ -856,4 +873,26 @@ test('Automatic delivery on a local implementation needs a separate explicit cho
   await call('tasks/vivai-va~t_demo/publish', { ...body, branch: 'main' }, 400)
   await call('tasks/vivai-va~t_demo/publish', { ...body, confirm: false }, 400)
   await call('tasks/vivai-va~t_demo/publish', body, 403, { origin: 'https://example.org' })
+})
+
+test('Fix findings previews start with Developer across all six projects in English and Romanian', async () => {
+  const { plan } = await import('../packages/core/workspace.mjs')
+  for (const id of Object.keys(readRegistry())) {
+    for (const request of ['Please fix these review findings.', 'Repară aceste observații.']) {
+      const preview = plan(id, request)
+      assert.deepEqual(preview.roles, ['orchestrator', 'developer', 'qa', 'reviewer'])
+      assert.equal(preview.write, true)
+      assert.equal(preview.push, false)
+    }
+  }
+  assert.deepEqual(plan('vivai-va', 'Fix the retry bug').roles, [
+    'orchestrator',
+    'analyst',
+    'architect',
+    'qa',
+    'reviewer',
+    'developer',
+    'qa',
+    'reviewer',
+  ])
 })

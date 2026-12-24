@@ -7,7 +7,7 @@ const root = mkdtempSync(join(tmpdir(), 'delivery-'))
 process.env.HOME = root
 test.after(() => rmSync(root, { recursive: true, force: true }))
 const { git, save, registry, home } = await import('../scripts/core.mjs')
-const { repository } = await import('../scripts/repository.mjs')
+const { repository, sourceOrigin, pushApproved } = await import('../scripts/repository.mjs')
 const { initialize, refresh, file } = await import('../scripts/workflows.mjs')
 const { verify } = await import('../scripts/verification.mjs')
 const { proposal, publishApproved, checkSource } = await import('../packages/core/delivery.mjs')
@@ -93,4 +93,100 @@ test('Post-review publication pins the reviewer, Git candidate, destination and 
   }
   git(repo, 'push', 'origin', commit + ':refs/heads/topic')
   assert.throws(() => checkSource(info, { ...plan, pr }, () => metadata), /moved/)
+})
+
+test('Fix findings commits to the PR branch in isolation and only advances its reviewed remote tip', () => {
+  const repo = join(root, 'with-local-changes')
+  const remote = join(root, 'pr.git')
+  const id = 'hermes-style'
+  const source = 'feature/VA-417'
+  const destination = 'development'
+  const ref = 'refs/heads/' + source
+  const target = { workspaceId: 'demo', repoId: 'app', prId: 228 }
+  const url = 'https://bitbucket.org/demo/app/pull-requests/228'
+  mkdirSync(home, { recursive: true })
+  mkdirSync(join(repo, 'tests/engineering'), { recursive: true })
+  save(registry, { [id]: { repo } })
+  git(root, 'init', '--bare', '-q', remote)
+  git(repo, 'init', '-q', '-b', source)
+  git(repo, 'config', 'user.name', 'Test')
+  git(repo, 'config', 'user.email', 'test@example.org')
+  git(repo, 'remote', 'add', 'origin', remote)
+  writeFileSync(
+    join(repo, 'tests/engineering/test_policy.py'),
+    'import unittest\nclass Policy(unittest.TestCase):\n    def test_policy(self): self.assertTrue(True)\nif __name__=="__main__": unittest.main()\n',
+  )
+  git(repo, 'add', '.')
+  git(repo, 'commit', '-qm', 'reviewed head')
+  const head = git(repo, 'rev-parse', 'HEAD')
+  git(repo, 'push', '-q', 'origin', source)
+  git(repo, 'commit', '--allow-empty', '-qm', 'unpublished local work')
+  const local = git(repo, 'rev-parse', 'HEAD')
+  writeFileSync(join(repo, 'draft'), 'mine')
+  git(repo, 'add', 'draft')
+  const prFix = {
+    sameBranch: true,
+    source,
+    destination,
+    head,
+    target,
+    origin: sourceOrigin(repo, source, destination),
+  }
+  assert.throws(() => sourceOrigin(repo, 'main', destination))
+  assert.throws(() => sourceOrigin(repo, source, source))
+  assert.throws(() => repository(id, repo, head, { prFix, branch: 'another' }))
+  const info = repository(id, repo, head, { prFix, push: true })
+  const card = 't_developer'
+  const cards = [{ card, status: 'done' }]
+  info.cards = { [card]: 'developer' }
+  const cwd = info.workspace
+  assert.equal(git(cwd, 'branch', '--show-current'), source)
+  assert.equal(git(cwd, 'rev-parse', 'HEAD'), head)
+  assert.equal(git(cwd, 'status', '--porcelain'), '')
+  initialize(info)
+  writeFileSync(join(cwd, 'fix'), 'reviewed fix')
+  git(cwd, 'add', 'fix')
+  git(cwd, 'commit', '-qm', 'fix findings')
+  const commit = git(cwd, 'rev-parse', 'HEAD')
+  const state = refresh(info, false)
+  const actor = { role: 'reviewer', card, run: 4 }
+  const metadata = {
+    id: target.prId,
+    url,
+    state: 'OPEN',
+    source,
+    destination,
+    head,
+    sourceRepo: 'demo/app',
+    destinationRepo: 'demo/app',
+  }
+  const push = (changes = {}) =>
+    pushApproved(info, state, card, info.branch, () => ({ ...metadata, ...changes }))
+  assert.throws(() => push(), /approval/)
+  state.approval = { ...actor, commit, fingerprint: state.fingerprint }
+  state.results.policy = verify(info, 'policy', actor).receipt
+  save(file(info, 'state.json'), state)
+  const plan = proposal(info, state, cards)
+  assert.equal(plan.branch, source)
+  assert.deepEqual(plan.pr, { id: 228, source, url })
+  assert.throws(
+    () => publishApproved(info, cards, { confirm: true, digest: plan.digest, destination: 'branch' }),
+    /original PR/,
+  )
+  assert.throws(() => push({ state: 'DECLINED' }), /changed or closed/)
+  assert.throws(() => push({ destination: 'other' }), /changed or closed/)
+  assert.throws(() => push({ source: 'other' }), /changed or closed/)
+  assert.throws(() => push({ head: local }), /changed or closed/)
+  assert.throws(() => pushApproved(info, state, card, 'other'), /destination/)
+  git(repo, 'push', '-q', 'origin', source)
+  assert.throws(() => push(), /source moved/)
+  assert.equal(git(remote, 'rev-parse', ref), local)
+  git(remote, 'update-ref', ref, head, local)
+  const delivered = push()
+  assert.equal(delivered.branch, source)
+  assert.equal(delivered.prUrl, url)
+  assert.equal(git(remote, 'rev-parse', ref), commit)
+  assert.equal(git(remote, 'for-each-ref', '--format=%(refname)', 'refs/heads'), ref)
+  assert.equal(git(repo, 'rev-parse', 'HEAD'), local)
+  assert.equal(git(repo, 'status', '--porcelain'), 'A  draft')
 })

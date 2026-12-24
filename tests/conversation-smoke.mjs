@@ -451,6 +451,8 @@ try {
       comparison: {
         url: 'https://bitbucket.org/fixture/test/pull-requests/1',
         prId: 1,
+        files: 719,
+        excluded: ['.env'],
         source: 'example',
         destination: 'main',
       },
@@ -506,9 +508,10 @@ try {
   await review.waitFor()
   await expectLatest()
   await review.getByText('Changes required').waitFor()
+  await review.getByText('Partial review · 718 of 719 files available').waitFor()
   await page.getByRole('button', { name: 'Fix findings' }).click()
   assert.equal(await input.inputValue(), 'Please fix these review findings.')
-  await page.getByText(/Fix bug · Edits and commits · Confirmation required/).waitFor()
+  await page.getByText(/Fix findings · Edits and commits · Confirmation required/).waitFor()
   assert.equal(launches.length, 1)
   await input.fill('')
   await review.getByText('Prior findings · 1 of 2 fixed since a3927e96').waitFor()
@@ -735,6 +738,7 @@ try {
   assert.equal(grants[2].reviewCommit, 'f'.repeat(40))
   assert.equal(grants[2].push, false)
   const publishes = []
+  let sameBranch = false
   const commit = 'e'.repeat(40)
   ws.run = async (job, data) => {
     if (job === 'publish') {
@@ -757,22 +761,35 @@ try {
         ? undefined
         : {
             commit,
-            branch: 'codex/example',
+            branch: sameBranch ? 'example' : 'codex/example',
             base: 'b'.repeat(40),
             count: 1,
             digest: 'a'.repeat(64),
             pr: { id: 227, source: 'example', url: 'https://bitbucket.org/fixture/test/pull-requests/227' },
           },
-      delivery: publishes.length ? { status: 'pushed', commit, branch: 'example' } : undefined,
+      delivery: publishes.length
+        ? {
+            status: 'pushed',
+            commit,
+            branch: 'example',
+            prId: '227',
+            prUrl: 'https://bitbucket.org/fixture/test/pull-requests/227',
+          }
+        : undefined,
     }
   }
   await page.reload()
   await page.getByRole('button', { name: 'Push separate branch' }).click()
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
   assert.equal(publishes.length, 0)
+  sameBranch = true
+  await page.reload()
+  await page.getByRole('button', { name: 'Update PR #227' }).waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Push separate branch' }).count(), 0)
   await page.getByRole('button', { name: 'Update PR #227' }).click()
   await page.getByRole('button', { name: 'Confirm push' }).click()
   await page.getByText('Pushed to origin/example').waitFor()
+  await page.locator('a[href="https://bitbucket.org/fixture/test/pull-requests/227"]').first().waitFor()
   assert.equal(publishes.length, 1)
   assert.equal(publishes[0].destination, 'pr')
   assert.equal(publishes[0].digest, 'a'.repeat(64))
@@ -821,6 +838,10 @@ try {
   )
   await page.reload()
   await turns.last().getByText('PR preparation failed').waitFor()
+  const schedulingReply = turns.last().getByText('Scheduling is unconfirmed')
+  assert.equal(await schedulingReply.isVisible(), false)
+  await turns.last().getByText('Original reply before scheduling').click()
+  await schedulingReply.waitFor()
   await turns.first().getByText('View assignment').waitFor()
   assert.equal(await turns.last().locator('button').getByText('View assignment').count(), 0)
   assert.equal(await turns.last().locator('.message').count(), 2)
@@ -852,6 +873,46 @@ try {
   await turns.last().getByRole('button', { name: 'Retry review of PR #226', disabled: false }).waitFor()
   assert.deepEqual(retryBody, { retryPr: 226 })
   assert.equal(retryCount, 2)
+  const fixId = crypto.randomUUID()
+  const text = 'Please fix these review findings.'
+  await page.route('**/api/conversations/' + saved.id, (route) =>
+    route.fulfill({
+      json: {
+        messages: [{ role: 'user', text, at: today + 10 }],
+        requests: [
+          {
+            id: fixId,
+            at: today,
+            text,
+            stage: 'confirm',
+            plan: {
+              suggested: 'fix-bug',
+              write: true,
+              push: false,
+              roles: ['orchestrator', 'developer', 'qa', 'reviewer'],
+              fix: { head: commit, source: 'VA-417', target: { prId: 228 }, count: 10, sameBranch: true },
+            },
+          },
+        ],
+        stream: '',
+      },
+    }),
+  )
+  let branchConsent
+  await page.route('**/api/tasks/' + fixId + '/confirm', (route) => {
+    branchConsent = route.request().postDataJSON()
+    return route.fulfill({ json: { ok: true } })
+  })
+  await page.reload()
+  const update = page.getByRole('checkbox', { name: /Automatically update PR #228 on origin\/VA-417/ })
+  await update.waitFor()
+  assert.equal(await update.isChecked(), false)
+  assert.equal(await page.getByText(/separate task branch/).count(), 0)
+  await update.check()
+  const branchConfirmed = page.waitForResponse((r) => r.url().endsWith('/' + fixId + '/confirm'))
+  await confirm.click()
+  await branchConfirmed
+  assert.deepEqual(branchConsent, { allow: true, push: false, autoPush: true, prSource: 'VA-417' })
   assert.deepEqual(errors, [])
   console.log('Streaming, reload, separate push consent and follow-up passed.')
 } finally {

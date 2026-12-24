@@ -19,11 +19,20 @@ export function Delivery({ task, detail }: { task: string; detail: Detail }) {
           <CheckCircle2 className="text-[var(--accent)]" size={17} /> Pushed to origin/{delivery.branch}
         </h3>
         <p>
+          {delivery.prUrl && (
+            <>
+              <a href={delivery.prUrl} target="_blank" rel="noreferrer" className="underline">
+                PR #{delivery.prId}
+              </a>{' '}
+              ·{' '}
+            </>
+          )}
           <code>{delivery.commit.slice(0, 8)}</code> · <Stamp at={delivery.at} />
         </p>
       </div>
     )
   if (!plan) return detail.deliveryIssue ? <p className="warning">{detail.deliveryIssue}</p> : null
+  const sameBranch = plan.pr?.source === plan.branch
   const branch = target === 'pr' ? plan.pr?.source : plan.branch
   const count = plan.count + ' ' + (plan.count === 1 ? 'commit' : 'commits')
   function choose(value: 'branch' | 'pr') {
@@ -77,13 +86,23 @@ export function Delivery({ task, detail }: { task: string; detail: Detail }) {
             <Upload size={15} /> Update PR #{plan.pr.id}
           </Button>
         )}
-        <Button variant={plan.pr ? 'secondary' : 'default'} onClick={() => choose('branch')}>
-          <Upload size={15} /> Push {plan.pr ? 'separate branch' : 'to origin'}
-        </Button>
+        {!sameBranch && (
+          <Button variant={plan.pr ? 'secondary' : 'default'} onClick={() => choose('branch')}>
+            <Upload size={15} /> Push {plan.pr ? 'separate branch' : 'to origin'}
+          </Button>
+        )}
       </div>
       <p className="text-xs break-all">
-        {plan.pr ? 'PR #' + plan.pr.id + ' · origin/' + plan.pr.source + ' | Separate branch · ' : ''}origin/
-        {plan.branch}
+        {plan.pr && (
+          <>
+            PR #{plan.pr.id} · origin/{plan.pr.source}
+          </>
+        )}
+        {!sameBranch && (
+          <>
+            {plan.pr && ' | Separate branch · '}origin/{plan.branch}
+          </>
+        )}
       </p>
       {target && (
         <Modal

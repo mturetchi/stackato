@@ -1,6 +1,6 @@
 import { AgentTimeline } from './RunActivity'
 import { QualityPanel, QualityDashboard } from './Quality'
-import { ReviewReport } from './Review'
+import { ReviewCoverage, ReviewReport } from './Review'
 import { Delivery } from './Delivery'
 import type { Atlassian, Provider, BenchmarkStatus } from '../../../packages/contracts/index'
 import { useState, lazy, Suspense, useEffect, useLayoutEffect } from 'react'
@@ -781,6 +781,7 @@ export function TaskPage({
       )}
       {detail && (
         <>
+          {!detail.review && <ReviewCoverage pr={detail.comparison} />}
           {detail.review && <ReviewReport task={task} detail={detail} openReview={openReview} />}
           <Delivery task={task} detail={detail} key={task + detail.deliveryPlan?.digest} />
           {detail.quality && <QualityPanel quality={detail.quality} stale={detail.stale} />}
