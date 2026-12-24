@@ -116,10 +116,51 @@ function fileAnchor(info, path) {
 export function validateCoverage(comparison, verdict) {
   if (comparison?.excluded?.length) {
     if (!['incomplete', 'changes-required'].includes(verdict))
-      throw Error('Protected files were withheld. Use incomplete or changes-required. Approval is unavailable.')
+      throw Error(
+        'Protected files were withheld. Use incomplete or changes-required. Approval is unavailable.',
+      )
   } else if (verdict === 'incomplete') {
     throw Error('Incomplete is reserved for a review with protected files withheld.')
   }
+}
+
+function aligned(info, data) {
+  return (
+    data?.revision === info.head &&
+    data.base === info.baseline &&
+    data.comparison_sha256 === info.comparison?.sha256
+  )
+}
+
+// Blocked runs can leave a structured handoff in Kanban. Keep it separate
+// from completed metadata so it can never authorize publication or a fix.
+export function preliminaryFindings(info, state, card) {
+  if (
+    info.write ||
+    !info.comparison ||
+    state.restricted ||
+    !state.fingerprint ||
+    card?.role !== 'reviewer' ||
+    card.status !== 'blocked' ||
+    card.stopped
+  )
+    return
+  const match = card.comment?.match(/```json\s*([\s\S]*?)```/i)
+  if (!match) return
+  let data
+  try {
+    data = JSON.parse(match[1])
+  } catch {
+    return
+  }
+  if (
+    !aligned(info, data) ||
+    data.fingerprint !== state.fingerprint ||
+    (data.pr != null && String(data.pr) !== String(info.comparison.prId)) ||
+    !Array.isArray(data.findings)
+  )
+    return
+  return data.findings.map(normalize).filter((f) => f.problem && f.location)
 }
 
 export function buildReport(info, state, reviewer, report, dir = receipts) {
@@ -127,18 +168,14 @@ export function buildReport(info, state, reviewer, report, dir = receipts) {
   const review = reviewer?.data
   if (!review || !['changes-required', 'approve', 'incomplete'].includes(review.verdict)) return
   const partial = !!comparison?.excluded?.length
-  const aligned = (data) =>
-    data?.revision === info.head &&
-    data.base === info.baseline &&
-    data.comparison_sha256 === comparison?.sha256
   const final = report?.data
   const source = Array.isArray(review.findings) ? review : final
   const list = Array.isArray(source?.findings) ? source.findings : []
   const current =
     !!comparison &&
     !info.write &&
-    aligned(review) &&
-    aligned(source) &&
+    aligned(info, review) &&
+    aligned(info, source) &&
     review.fingerprint === state.fingerprint &&
     !state.restricted
   const anchors = new Map()

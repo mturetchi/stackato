@@ -125,6 +125,19 @@ async def run(data):
         if action=="history":
             send("done", messages=transcript(snapshot), busy=bool(snapshot.get("pending")))
             return
+        if action == "stop":
+            # Cancel only this admission, including a queued turn that has
+            # started since the user clicked Stop. Never interrupt by session alone.
+            params = dict(session_id=sid, admission_id=data["admission"])
+            receipt = await client.rpc("prompt.receipt", **params)
+            if receipt["status"] != "terminal":
+                receipt = await client.rpc("prompt.cancel", **params)
+            for _ in range(40):
+                if receipt["status"] == "terminal":
+                    return send("done", stopped=True)
+                await asyncio.sleep(0.25)
+                receipt = await client.rpc("prompt.receipt", **params)
+            return send("error", message="Hermes has not confirmed the stop yet. Retry Stop.")
         if action != "submit":
             raise ValueError("Unknown action")
         opts = {}

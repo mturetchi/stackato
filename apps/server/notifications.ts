@@ -24,6 +24,7 @@ type Card = {
   event?: number
   eventAt?: number
   reason?: string
+  stopped?: number
   run?: number
   ended?: number
 }
@@ -50,6 +51,7 @@ export function boardCards(project: string): Card[] {
         `SELECT t.id, t.workspace_path, t.title, t.assignee AS role, t.status,
       t.created_at, t.completed_at, t.block_kind, t.last_failure_error AS failure,
       r.id AS run, r.ended_at AS ended, r.outcome, e.id AS event, e.created_at AS eventAt,
+      CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.stackato_stop') END AS stopped,
       CASE WHEN json_valid(e.payload) THEN substr(json_extract(e.payload,'$.reason'),1,320) END AS reason
       FROM tasks t
       LEFT JOIN task_runs r ON r.id=(SELECT max(id) FROM task_runs WHERE task_id=t.id)
@@ -95,9 +97,10 @@ function workflow(project: string, cards: Card[], now: number, pr?: number): Sta
   const c = blocked || failed || stopped || interrupted
   if (!c) return idle
   // Stackato initially holds new root cards while pinning their model.
-  if (blocked && !c.run && !c.block_kind && !c.failure && now - c.created_at * 1000 < 15000) return idle
+  if (blocked && !c.stopped && !c.run && !c.block_kind && !c.failure && now - c.created_at * 1000 < 15000) return idle
   let kind: Notice['kind'] = 'blocked'
-  if (c === blocked && c.block_kind === 'needs_input') kind = 'input'
+  if (c === blocked && c.stopped) kind = 'stopped'
+  else if (c === blocked && c.block_kind === 'needs_input') kind = 'input'
   else if (c === stopped) kind = 'stopped'
   else if (c === failed || c === interrupted || c.failure || c.block_kind === 'capability') kind = 'error'
   const title = {

@@ -1,5 +1,7 @@
 import { z } from 'zod'
 export const id = z.uuid()
+export const stopReply = z.object({ request: id }).strict()
+export const stopTask = z.object({ token: z.string().regex(/^(running|review|ready):[1-9]\d*$/) }).strict()
 export const atlassianLogin = z.object({ project: z.string().min(1).optional() }).strict()
 export const pullRequestQuery = z
   .object({ page: z.coerce.number().int().min(1).max(10000).default(1) })
@@ -198,6 +200,8 @@ export type Card = {
   title: string
   role: string
   status: string
+  stopToken?: string
+  stopped?: boolean
   created: number
   started?: number
   ended?: number
@@ -218,6 +222,7 @@ export type Fact = {
   validated?: string
 }
 export type Receipt = {
+  diagnostic?: string
   at?: string
   name: string
   command: string
@@ -337,6 +342,7 @@ export type Detail = {
   }
   quality?: Quality
   previousReview?: { revision: string; titles: string[]; files: number }
+  preliminary?: Pick<Finding, 'title' | 'severity' | 'location' | 'problem' | 'fix'>[]
   review?: Review
   comparison?: {
     prId: number

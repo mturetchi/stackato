@@ -62,7 +62,7 @@ def _invoke(kind, name, args):
         host_env = {k: env[k] for k in ("SSH_AUTH_SOCK", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
                                        "DISPLAY", "WAYLAND_DISPLAY", "LANG") if k in env}
         result = subprocess.run([CONFIG["node"], CONFIG["worker"]], input=json.dumps(request),
-                                text=True, capture_output=True, timeout=155, cwd=CONFIG["tasks"],
+                                text=True, capture_output=True, timeout=335 if name == "check" else 155, cwd=CONFIG["tasks"],
                                 env={**host_env, "HOME": CONFIG["home"], "PATH": CONFIG["path"]})
         if result.returncode:
             raise ValueError(result.stderr.strip()[:900] or "Worker refused this operation.")

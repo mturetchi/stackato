@@ -142,6 +142,8 @@ function perform({id,root,actor,kind,name,args,rg}){
       quality:viewQuality(info,state,actor),
       restricted:state.restricted,corrections:state.corrections,
       authorizedRework:state.rework?.card===card?state.rework:undefined}
+    if(role==='reviewer'&&info.comparison&&!info.write&&Object.values(state.results).some(r=>r.card===card&&r.run!==run))
+      result.reviewResume='Read the prior findings in kanban_show on this card. Reuse evidence matching this comparison, rerun the registered checks and record limitations. Confirmed defects support changes-required even when checks fail. Never approve without fresh passing checks.'
     if(info.action==='onboard-project'&&role==='architect') result.discovery=onboard(id,info.head,true)
     // A review handoff keeps the Kanban card but changes the worker. Bind the
     // official skill to the live claim instead of pinning Amelia on the card.

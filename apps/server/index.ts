@@ -188,6 +188,9 @@ export function app(workspace: Workspace, port = 41768) {
   api.post('/api/conversations/:id/messages', async (req) =>
     ws.send(dto.id.parse(params(req).id), dto.message.parse(req.body)),
   )
+  api.post('/api/conversations/:id/stop', async (req) =>
+    ws.stopReply(dto.id.parse(params(req).id), dto.stopReply.parse(req.body).request),
+  )
   api.get('/api/conversations/:id/events', (req, res) => {
     const c = ws.conversation(dto.id.parse(params(req).id))
     res.hijack()
@@ -291,6 +294,9 @@ export function app(workspace: Workspace, port = 41768) {
     }
     return ws.run('rework', { key: id, ...input })
   })
+  api.post('/api/tasks/:id/stop', async (req) =>
+    ws.run('stop', { key: key.parse(params(req).id), ...dto.stopTask.parse(req.body) }),
+  )
   api.post('/api/tasks/:id/resume', async (req) => {
     const id = key.parse(params(req).id)
     const card = cards(id.split('~')[0]).find((c: { id: string }) => c.id === id)

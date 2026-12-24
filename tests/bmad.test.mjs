@@ -4,6 +4,8 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, symlinkSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { agentSkills } from '../scripts/agents.mjs'
+import { selectSkills } from '../scripts/workflows.mjs'
 import { folderHash, skillVersion } from '../scripts/bmad.mjs'
 import { profileFor, roleFor, roles, source } from '../scripts/core.mjs'
 
@@ -16,6 +18,12 @@ test('BMAD entry points have distinct native hosts and keep the role of old revi
   assert.equal(roleFor('stackato-reviewer'), roleFor('bmad-code-review'))
   assert.equal(profileFor('developer'), 'bmad-agent-dev')
   assert.throws(() => profileFor('devops'))
+})
+
+test('Amelia can request Code Review without preloading it or granting the review profile build skills', () => {
+  assert.deepEqual(agentSkills('developer'), ['bmad-agent-dev', 'bmad-code-review'])
+  assert.deepEqual(selectSkills({ action: 'fix-bug' }, 'developer'), ['bmad-agent-dev'])
+  assert.deepEqual(agentSkills('reviewer'), ['bmad-code-review'])
 })
 
 test('The lock covers supporting files and refuses links', (t) => {

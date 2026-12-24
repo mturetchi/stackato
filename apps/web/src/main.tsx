@@ -1,4 +1,5 @@
 import { ConversationHistory, ConversationRow, RemoveConversation } from './Conversations'
+import { StopTasks } from './Stop'
 import { AgentTimeline } from './RunActivity'
 import { Notifications } from './Notifications'
 import { PullRequests } from './PullRequests'
@@ -14,6 +15,7 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import Markdown from 'react-markdown'
 import {
   ArrowUp,
+  Square,
   ArrowUpRight,
   ArrowRight,
   Bug,
@@ -54,6 +56,8 @@ import {
   Artwork,
   pretty,
   roleName,
+  teamRoles,
+  teamReady,
   Badge,
   Empty,
   Stamp,
@@ -158,8 +162,25 @@ function Preview({
     row.error === 'Atlassian MCP · Connect Atlassian in Settings, complete browser consent and retry.'
   const retry = prFailure || stage === 'setup'
   const blocked = cards.find((c) => c.status === 'blocked' || c.status === 'triage')
+  const resumeReview =
+    blocked?.role === 'reviewer' &&
+    blocked.status === 'blocked' &&
+    !blocked.stopped &&
+    !plan.write &&
+    detail?.comparison &&
+    !detail.write &&
+    !detail.push &&
+    !detail.stale &&
+    !detail.needsComparison &&
+    (detail.preliminary?.length ||
+      detail.required.some((name) => {
+        const check = detail.results[name]
+        return check?.role === 'reviewer' && check.outcome !== 'passed'
+      }))
   const status = blocked
-    ? blocked.status
+    ? blocked.stopped
+      ? 'stopped'
+      : blocked.status
     : cards.length && cards.every((c) => c.status === 'done')
       ? 'done'
       : cards.find((c) => c.status === 'running')
@@ -167,6 +188,23 @@ function Preview({
         : stage
   const [push, setPush] = useState(false)
   const [busy, setBusy] = useState(false)
+  function continueReview() {
+    if (busy || !resumeReview || !blocked) return
+    setBusy(true)
+    action(async () => {
+      try {
+        await api('tasks/' + blocked.id + '/resume', {
+          allowWrite: false,
+          push: false,
+        })
+        await Promise.all(
+          ['detail', 'cards', 'conversations'].map((key) => client.invalidateQueries({ queryKey: [key] })),
+        )
+      } finally {
+        setBusy(false)
+      }
+    })
+  }
   function prepareFix() {
     if (busy) return
     setBusy(true)
@@ -200,6 +238,14 @@ function Preview({
       }
     })
   }
+  if (stage === 'stopped')
+    return (
+      <div>
+        {!linked && <p className="whitespace-pre-wrap break-words">{row.text}</p>}
+        <p className="text-sm">Stopped by you. No task was started.</p>
+      </div>
+    )
+  if (stage === 'stopping') return row.error ? <p className="warning">{row.error}</p> : null
   if (stage === 'chat' && !row.error) return null
   return (
     <div className="box preview">
@@ -218,7 +264,8 @@ function Preview({
       {prFailure && !row.card && <p className="mt-2">Review did not start. No Kanban card was created.</p>}
       {plan.chatModel && (
         <p className="text-xs">
-          BMad · {plan.chatModel.model} · {plan.chatModel.effort} · {plan.chatModel.reason}
+          {roleName('orchestrator')} · {plan.chatModel.model} · {plan.chatModel.effort} ·{' '}
+          {plan.chatModel.reason}
         </p>
       )}
       <p className="my-2">
@@ -320,7 +367,9 @@ function Preview({
       {detail?.rework && <Rework key={detail.rework.run} detail={detail} action={action} />}
       {blocked && !detail?.rework && (
         <div className="inset">
-          <h3>{roleName(blocked.role)} blocked</h3>
+          <h3>
+            {roleName(blocked.role)} {blocked.stopped ? 'stopped' : 'blocked'}
+          </h3>
           <p className="warning whitespace-pre-wrap">
             {blocked.result || blocked.failure || blocked.comment || 'Open the assignment for details.'}
           </p>
@@ -329,13 +378,47 @@ function Preview({
               {busy ? 'Checking PR revision…' : 'Prepare implementation'}
             </Button>
           )}
-          {!row.canPrepareFix &&
+          {!!detail?.preliminary?.length && (
+            <details className="my-3">
+              <summary>Preliminary findings · {detail.preliminary.length}</summary>
+              <p>Verification is incomplete. These notes cannot be posted to Bitbucket.</p>
+              {detail.preliminary.map((f, i) => (
+                <details key={i} className="my-2 break-words">
+                  <summary>
+                    {i + 1}. {f.severity && pretty(f.severity) + ' · '}
+                    {f.title}
+                  </summary>
+                  <code>{f.location}</code>
+                  <p>{f.problem}</p>
+                  {f.fix && (
+                    <p>
+                      <strong>Suggested change</strong> {f.fix}
+                    </p>
+                  )}
+                </details>
+              ))}
+            </details>
+          )}
+          {resumeReview ? (
+            <>
+              <p className="my-2">
+                Continue on the same card at {detail.head.slice(0, 8)}. The reviewer will rerun checks and use
+                model tokens.
+              </p>
+              <Button disabled={busy} onClick={continueReview}>
+                {busy ? 'Resuming…' : 'Resume review on this snapshot'}
+              </Button>
+            </>
+          ) : (
+            !blocked.stopped &&
+            !row.canPrepareFix &&
             !plan.write &&
             (plan.target || /\b(?:PR|pull[ -]requests?)\b/i.test(row.text)) && (
               <Button variant="secondary" onClick={reload}>
                 Load request for a fresh review
               </Button>
-            )}
+            )
+          )}
         </div>
       )}
       {row.retryPr ? (
@@ -362,6 +445,7 @@ function Preview({
           </Button>
         </div>
       )}
+      <StopTasks cards={cards} />
       {row.card && (
         <Button size="sm" variant="secondary" className="mt-3" onClick={() => inspect(row.card!)}>
           View assignment <ArrowRight />
@@ -443,8 +527,26 @@ function App({ prefs }: { prefs: any }) {
   })
   const data = thread.data
   const chat = useTranscript(conversation, page === 'chat', !!data)
-  const active = data?.requests.some((r) => r.active)
-  const latest = data?.requests.findLast((r) => r.stage !== 'chat' || r.error)
+  const turn = data?.requests.find((r) => r.active) ?? data?.requests.findLast((r) => r.stage === 'ready')
+  const active = !!turn?.active
+  const [stopping, setStopping] = useState('')
+  const stoppingTurn = !!turn && (stopping === turn.id || (turn.stage === 'stopping' && !turn.error))
+  function stopReply() {
+    if (!turn || stoppingTurn) return
+    setStopping(turn.id)
+    action(async () => {
+      try {
+        await api('conversations/' + conversation + '/stop', { request: turn.id })
+      } finally {
+        setStopping('')
+        await client.invalidateQueries({ queryKey: ['thread', conversation] })
+        await client.invalidateQueries({ queryKey: ['conversations'] })
+      }
+    })
+  }
+  const latest = data?.requests.findLast(
+    (r) => !['stopping', 'stopped'].includes(r.stage) && (r.stage !== 'chat' || r.error),
+  )
   const current = latest?.card
   const key = page === 'changes' ? chosen || current || board[0]?.id || '' : current || ''
   const details = useQuery({
@@ -460,8 +562,8 @@ function App({ prefs }: { prefs: any }) {
     },
   })
   const detail = details.data
-  const setup = agents.data?.filter((a) => a.ready && a.auth).length || 0
   const staff = agents.data || []
+  const setup = teamRoles.filter((role) => teamReady(staff, role)).length
   const attention = staff.find((a) => !a.ready) || staff.find((a) => !a.auth)
   const issue =
     error ||
@@ -717,7 +819,7 @@ function App({ prefs }: { prefs: any }) {
                         <div key={i} className={'message ' + m.role}>
                           {m.role === 'assistant' && (
                             <h3>
-                              <Glyph name="orchestrator" small /> BMad
+                              <Glyph name="orchestrator" small /> {roleName('orchestrator')}
                             </h3>
                           )}
                           {m.role === 'assistant' &&
@@ -744,7 +846,7 @@ function App({ prefs }: { prefs: any }) {
                       <div className="message assistant">
                         <h3>
                           <LoaderCircle className="spin" />{' '}
-                          {data.tool ? 'Coordinating agents' : 'BMad'}
+                          {data.tool ? 'Coordinating agents' : roleName('orchestrator')}
                         </h3>
                         {r.plan.fix ? 'Preparing confirmation…' : data.stream}
                       </div>
@@ -893,16 +995,27 @@ function App({ prefs }: { prefs: any }) {
                       : 'Ask before edits'}
                 </span>
               </div>
-              <Button
-                size="icon"
-                className="send"
-                aria-label="Send request"
-                title="Send request"
-                onClick={send}
-                disabled={!request || sending || active}
-              >
-                {sending ? <LoaderCircle className="spin" /> : <ArrowUp size={19} strokeWidth={2.4} />}
-              </Button>
+              {turn ? (
+                <Button variant="secondary" size="sm" disabled={stoppingTurn} onClick={stopReply}>
+                  {stoppingTurn ? (
+                    <LoaderCircle className="spin" />
+                  ) : (
+                    <Square size={13} fill="currentColor" />
+                  )}
+                  {stoppingTurn ? 'Stopping…' : 'Stop'}
+                </Button>
+              ) : (
+                <Button
+                  size="icon"
+                  className="send"
+                  aria-label="Send request"
+                  title="Send request"
+                  onClick={send}
+                  disabled={!request || sending || active}
+                >
+                  {sending ? <LoaderCircle className="spin" /> : <ArrowUp size={19} strokeWidth={2.4} />}
+                </Button>
+              )}
             </div>
           </div>
           <div className="hint">
@@ -1101,6 +1214,7 @@ function App({ prefs }: { prefs: any }) {
               <>
                 <div className="group">Current workflow</div>
                 <h3>{pretty(detail.workflow)}</h3>
+                <StopTasks cards={detail.cards} />
                 <AgentTimeline detail={detail} inspect={inspect} />
                 <div className="group">Workspace</div>
                 <p className="branch break-all">
@@ -1121,8 +1235,9 @@ function App({ prefs }: { prefs: any }) {
             ) : (
               <>
                 <div className="group">
-                  BMAD team <span>{staff.length || 8}</span>
+                  BMAD team <span>{teamRoles.length}</span>
                 </div>
+                <StopTasks cards={board} />
                 <AgentList agents={staff} cards={board} open={configure} />
               </>
             )}
@@ -1131,15 +1246,17 @@ function App({ prefs }: { prefs: any }) {
                 <div className="setup">
                   {agents.isPending ? 'Checking agents…' : 'Agent status unavailable'}
                 </div>
-              ) : setup < 8 ? (
+              ) : setup < teamRoles.length ? (
                 <div className="setup">
                   <div className="flex items-center gap-2">
                     <Network size={16} />
                     <strong>Agents ready</strong>
-                    <span className="ml-auto">{setup}/8</span>
+                    <span className="ml-auto">
+                      {setup}/{teamRoles.length}
+                    </span>
                   </div>
                   <div className="meter">
-                    {Array.from({ length: 8 }, (_, i) => (
+                    {teamRoles.map((_, i) => (
                       <i className={i < setup ? 'filled' : ''} key={i} />
                     ))}
                   </div>

@@ -70,11 +70,13 @@ export function activitySteps({ cards, models = [] }: Pick<Detail, 'cards' | 'mo
       const role = run?.role || card.role
       const outcome = run?.authorizedAt || run?.handoffTo === 'developer' ? 'changes_requested' : run?.outcome
       const status =
-        outcome === 'changes_requested' || outcome === 'review_requested'
-          ? outcome
-          : current
-            ? card.status
-            : outcome || run?.status || 'ended'
+        current && card.stopped
+          ? 'stopped'
+          : outcome === 'changes_requested' || outcome === 'review_requested'
+            ? outcome
+            : current
+              ? card.status
+              : outcome || run?.status || 'ended'
       const to =
         outcome === 'review_requested'
           ? run?.handoffTo || 'reviewer'
