@@ -8,6 +8,7 @@ import { EventEmitter } from 'node:events'
 import { home, mkdir, roles, source } from '../../scripts/core.mjs'
 import { plan, project } from '../../packages/core/workspace.mjs'
 import { chooseReviewTarget, followsFindings, resolveReview, reviewUrl } from '../../scripts/review.mjs'
+import { reportedFinding } from '../../scripts/routing.mjs'
 import { bridge } from '../../packages/hermes-client/index.ts'
 import { NotificationCenter } from './notifications.ts'
 import { canOfferPush } from '../../packages/contracts/delivery.ts'
@@ -184,15 +185,17 @@ export class Workspace {
       this.comparison.state = 'Paused. Check model access, role tests and quota, then retry.'
     }
   }
-  async agents(): Promise<Agent[]> {
-    if (!this.inventory || Date.now() - this.checked > 30000) {
+  async agents(sync = false): Promise<Agent[]> {
+    // A send must not be blocked by a stale background inventory. Only a
+    // user-initiated operation may refresh managed instructions on disk.
+    if (sync || !this.inventory || Date.now() - this.checked > 30000) {
       this.checked = Date.now()
-      this.inventory = this.run('agents')
+      this.inventory = this.run('agents', { sync })
     }
     const [staff, p] = await Promise.all([this.inventory!, this.provider()])
     return staff.map((a) => {
       const status =
-        !a.ready || a.provider !== codex || a.shared === false || p.inherited === false
+        a.provider !== codex || a.shared === false || p.inherited === false
           ? 'unavailable'
           : p.status === 'authenticated' && !p.models.includes(a.model)
             ? 'unavailable'
@@ -208,7 +211,7 @@ export class Workspace {
   }
   async agent(role: string) {
     const a = (await this.agents()).find((a) => a.role === role)
-    if (!a?.ready) throw Error('Agent is not installed.')
+    if (!a?.ready) throw Error(a?.installationIssue || 'Agent is not ready.')
     return a
   }
   async updateModel(
@@ -311,7 +314,16 @@ export class Workspace {
       if (plan.fix) originals.set(wire, r.text)
       return { ...r, plan }
     })
-    const recovery = this.recoverableReview(c, requests.at(-1))
+    const last = requests.at(-1)
+    if (last && this.canPrepareFix(last)) {
+      try {
+        const plan = this.prepare(c.project, last.text, c.id, 'task').preview
+        if (plan.reportedTarget && !plan.push) Object.assign(rows.at(-1)!, { canPrepareFix: true })
+      } catch {
+        // A conflicting project or PR must never break transcript loading.
+      }
+    }
+    const recovery = this.recoverableReview(c, last)
     if (recovery) Object.assign(rows.at(-1)!, { retryPr: recovery.preview.target.prId })
     return {
       messages: messages.map((m: Line) => ({
@@ -399,10 +411,103 @@ export class Workspace {
         throw Error('The requested PR does not match the latest review in this conversation.')
     return { entry: { id: row.id, card: row.card }, target }
   }
+  private canPrepareFix(row: Row) {
+    const original = JSON.parse(row.plan)
+    return (
+      row.stage === 'assigned' &&
+      row.card &&
+      !row.active &&
+      row.mode !== 'chat' &&
+      !original.write &&
+      !original.push &&
+      !original.target &&
+      !!reportedFinding(row.text)
+    )
+  }
+
+  // Keep the original Kanban run read-only. A replacement is only a proposal,
+  // and cannot launch until the normal confirmation endpoint is called.
+  async prepareFix(key: string) {
+    const row = this.one('SELECT * FROM requests WHERE id=?', key)
+    if (!row || !this.canPrepareFix(row)) throw Error('Choose a read-only request with a reported defect.')
+    const c = this.conversation(row.conversation)
+    const latest = () =>
+      this.one('SELECT * FROM requests WHERE conversation=? ORDER BY rowid DESC LIMIT 1', c.id)!
+    const last = latest()
+    if (last.id !== key) {
+      if (JSON.parse(last.plan).replaces === key) return { id: last.id }
+      throw Error('This conversation has a newer request.')
+    }
+    if (!row.card.startsWith(c.project + '~')) throw Error('Project mismatch.')
+    const detail = await this.run('details', { key: row.card })
+    if (
+      detail.write ||
+      !detail.cards.some((a: Row) => a.id === row.card && a.role === 'orchestrator' && a.status === 'blocked')
+    )
+      throw Error('The original read-only request is no longer blocked.')
+    const { preview } = this.prepare(c.project, row.text, c.id, 'task')
+    if (!preview.write || preview.push || !preview.reportedTarget)
+      throw Error('Select a single PR and request a fix without push.')
+    const { binding } = await this.run('reportedSource', {
+      id: c.project,
+      target: preview.reportedTarget,
+      text: row.text,
+    })
+    const id = crypto.randomUUID()
+    const at = Date.now()
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      this.conversation(c.id)
+      const current = latest()
+      if (current.id !== key) {
+        if (JSON.parse(current.plan).replaces !== key)
+          throw Error('The conversation changed. Refresh and retry.')
+        this.db.exec('COMMIT')
+        return { id: current.id }
+      }
+      this.sql(
+        "INSERT INTO requests VALUES(?,?,?,?,?,?,?,'confirm',1,0,NULL,NULL)",
+        id,
+        c.id,
+        row.text,
+        c.project + ': ' + row.text,
+        'task',
+        at,
+        JSON.stringify({ ...preview, fix: binding, replaces: key }),
+      )
+      this.sql('UPDATE conversations SET updated=? WHERE id=?', at, c.id)
+      this.db.exec('COMMIT')
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+    this.notify(c.id)
+    return { id }
+  }
+
+  private previousTargets(conversation: string) {
+    return this.all(
+      `SELECT DISTINCT json_extract(plan,'$.target') AS target FROM requests
+       WHERE conversation=? AND stage='assigned' AND card IS NOT NULL AND mode!='chat'
+         AND json_extract(plan,'$.target.prId') IS NOT NULL LIMIT 2`,
+      conversation,
+    ).map((r) => JSON.parse(r.target))
+  }
   prepare(key: string, text: string, conversation?: string, mode = 'auto') {
     if (conversation && this.conversation(conversation).project !== key)
       throw Error('Choose a conversation from the selected project.')
     const preview = plan(key, text)
+    if (conversation && mode !== 'chat' && preview.write && !preview.reviewFix && reportedFinding(text)) {
+      const previous = this.previousTargets(conversation)
+      if (previous.length > 1) throw Error('Choose a conversation with one PR for this fix.')
+      const target = previous[0]
+      if (target) {
+        for (const match of text.matchAll(/(?:\b(?:pr|pull request)\s*#?\s*|#)(\d+)\b/gi))
+          if (Number(match[1]) !== target.prId)
+            throw Error('The requested PR does not match this conversation.')
+        return { text, preview: plan(key, text, target) }
+      }
+    }
     if (
       mode === 'chat' ||
       (mode === 'auto' && discussion(text)) ||
@@ -411,20 +516,13 @@ export class Workspace {
       (preview.suggested !== 'review-change' && !followsFindings(text))
     )
       return { text, preview }
-    const previous = conversation
-      ? this.all(
-          `SELECT DISTINCT json_extract(plan,'$.target') AS target FROM requests
-           WHERE conversation=? AND stage='assigned' AND card IS NOT NULL AND mode!='chat'
-             AND json_extract(plan,'$.target.prId') IS NOT NULL LIMIT 2`,
-          conversation,
-        ).map((r) => JSON.parse(r.target))
-      : []
+    const previous = conversation ? this.previousTargets(conversation) : []
     const resolved = resolveReview(project(key).repo, text, previous)
     return resolved === text ? { text, preview } : { text: resolved, preview: plan(key, resolved) }
   }
   async send(id: string, input: { id: string; text: string; mode: string }) {
     const c = this.conversation(id)
-    const staff = await this.agents()
+    const staff = await this.agents(true)
     const old = this.one('SELECT * FROM requests WHERE id=?', input.id)
     if (old) {
       if (old.conversation !== id || old.text !== input.text || old.mode !== input.mode)
@@ -433,8 +531,15 @@ export class Workspace {
     }
     const { text, preview } = this.prepare(c.project, input.text, id, input.mode)
     const leader = staff.find((a) => a.role === 'orchestrator')
-    if (!leader?.ready || !leader.auth)
-      throw Error('Connect the Orchestrator in Settings to send messages. Your draft is safe.')
+    if (!leader?.ready)
+      throw Error('Orchestrator · ' + (leader?.installationIssue || 'Check the Hermes profile in Settings.'))
+    if (!leader.auth) {
+      if (leader.status === 'rate-limited')
+        throw Error('OpenAI quota exhausted. Retry after the limit resets.')
+      if (leader.status === 'unauthenticated')
+        throw Error('Sign in to OpenAI Codex in Settings to send messages.')
+      throw Error('Cannot verify Orchestrator model access. Check the connection and retry.')
+    }
     const request =
       input.mode !== 'chat' &&
       (preview.write ||
@@ -445,7 +550,20 @@ export class Workspace {
               input.text,
             ))))
     let wire = c.project + ': ' + text
-    if (preview.reviewFix && request) {
+    if (preview.reportedTarget && request) {
+      const { binding } = await this.run('reportedSource', {
+        id: c.project,
+        target: preview.reportedTarget,
+        text,
+      })
+      Object.assign(preview, { fix: binding })
+      wire +=
+        '\n\nStackato will ask for confirmation before implementation. Acknowledge this single user-reported defect. ' +
+        'Developer will reproduce and fix it, followed by QA and independent review. Do not replay previous findings. ' +
+        (binding.merged
+          ? 'This PR has merged. The proposal is a new isolated local branch without push.'
+          : 'The proposal uses the current PR source branch.')
+    } else if (preview.reviewFix && request) {
       const source = this.reviewEntry(id, input.text)
       const { binding } = await this.run('fixSource', { id: c.project, ...source })
       Object.assign(preview, { fix: binding })
@@ -467,7 +585,7 @@ export class Workspace {
         throw Error('The selected model is unavailable. Refresh access in Settings.')
       Object.assign(preview, { chatModel: choice })
     }
-    if (leader.provider === codex || preview.reviewFix) {
+    if (leader.provider === codex || preview.reviewFix || preview.reportedTarget) {
       const duplicate = this.one('SELECT * FROM requests WHERE id=?', input.id)
       if (duplicate) {
         if (duplicate.conversation !== id || duplicate.text !== input.text || duplicate.mode !== input.mode)
@@ -554,7 +672,7 @@ export class Workspace {
       throw Error('Refresh the conversation and confirm the PR source branch.')
     if (allow && plan.push !== push) throw Error('Confirm the exact requested permissions.')
     if (autoPush) {
-      if (!allow || !plan.write || plan.push || !canOfferPush(r.text))
+      if (!allow || !plan.write || plan.push || plan.fix?.merged || !canOfferPush(r.text))
         throw Error('Automatic delivery is unavailable for this request.')
       plan.autoPush = true
     }
@@ -647,8 +765,8 @@ export class Workspace {
     )
     if (!r) return
     const c = this.conversation(r.conversation, true)
-    const { chatModel: _, autoPush, ...preview } = JSON.parse(r.plan)
-    const staff = await this.agents()
+    const { chatModel: _, autoPush, replaces: _replaces, ...preview } = JSON.parse(r.plan)
+    const staff = await this.agents(true)
     const missing = preview.roles.filter(
       (role: string) => !staff.some((a) => a.role === role && a.ready && a.auth),
     )
@@ -660,11 +778,15 @@ export class Workspace {
       }
     }
     if (missing.length) {
+      const profile = staff.find((a) => missing.includes(a.role) && a.installationIssue)
+      const reason =
+        profile?.installationIssue ||
+        (staff.some((a) => a.status === 'rate-limited')
+          ? 'Quota exhausted. Refresh access after reset, then retry.'
+          : 'Check access in Settings, then retry.')
       this.sql(
         "UPDATE requests SET stage='setup',error=? WHERE id=? AND stage IN ('ready','setup','review-error')",
-        (staff.some((a) => a.status === 'rate-limited')
-          ? 'Quota exhausted. Refresh access after reset, then retry. '
-          : 'Check access in Settings, then retry. ') + missing.join(', '),
+        reason + ' ' + missing.join(', '),
         key,
       )
       this.notify(c.id)

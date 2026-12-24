@@ -15,7 +15,7 @@ import { sandbox } from './workspace.mjs'
 import {checkout} from './repository.mjs'
 import {gate} from './verification.mjs'
 import {memory,onboard} from './memory.mjs'
-import {agentReady as profileReady,login,credentialStatus} from './agents.mjs'
+import {agentReady as profileReady,profileStatus,login,credentialStatus} from './agents.mjs'
 import {intent} from './routing.mjs'
 import {flows,progress,refresh,selectSkills,deliver} from './workflows.mjs'
 process.umask(0o077)
@@ -45,8 +45,8 @@ function doctor(projects) {
   const missing=[]
   for (const role of roles) {
     const name='stackato-'+role
-    const ready=profileReady(role)
-    if(!ready){check(false,name);continue}
+    const {ready,installationIssue}=profileStatus(role)
+    if(!ready){check(false,name+' · '+installationIssue);continue}
     const cfg=effective(role)
     const state=credentialStatus(role)
     check(true,[name,cfg.provider,cfg.model,cfg.effort,cfg.adaptive?'adaptive':'pinned',state].join(' · '))

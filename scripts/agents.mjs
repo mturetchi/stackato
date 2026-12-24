@@ -1,7 +1,8 @@
 import {join} from 'node:path'
 import {execFileSync} from 'node:child_process'
-import {existsSync} from 'node:fs'
-import {source,read,profiles,json,tasks,roles} from './core.mjs'
+import {existsSync,lstatSync,renameSync,rmSync,writeFileSync} from 'node:fs'
+import {randomUUID} from 'node:crypto'
+import {source,read,profiles,json,tasks,roles,home} from './core.mjs'
 
 export const agentDir=role=>join(source,'agents',role)
 export const pluginDir=join(source,'plugins/stackato-guard')
@@ -18,26 +19,63 @@ export function agentSkills(role){
     throw Error('Invalid skill selection for '+role)
   return names
 }
-export function agentReady(role){
-  const dir=join(profiles,'stackato-'+role)
-  const plugin=join(dir,'plugins/stackato-guard')
+export const instructions=role=>read(join(agentDir(role),'SOUL.md'))+'\n'+read(join(source,'policies/worker.md'))
+
+function replaceInstructions(path,previous,next){
+  const temp=path+'.'+randomUUID()
   try {
-    const config=yaml(join(dir,'config.yaml'))
-    const runtime=json(join(plugin,'runtime.json'))
-    const installed=yaml(join(dir,'distribution.yaml'))
-    const manifest=yaml(join(agentDir(role),'distribution.yaml'))
-    if(config.model.provider==='openai-codex'&&
-       (config.auth?.adopt_external_logins!==false||config.fallback_model?.length||config.fallback_model?.model))return false
-    return installed.name===manifest.name&&installed.version===manifest.version&&
-      (config.model.provider!=='copilot'||(config.plugins.enabled.includes('github-copilot')&&
-        existsSync(join(dir,'plugins/github-copilot/plugin.yaml'))))&&runtime.tasks===tasks&&runtime.role===role&&runtime.worker===join(source,'scripts/worker.mjs')&&
-      ['__init__.py','plugin.yaml'].every(file=>read(join(plugin,file))===read(join(pluginDir,file)))&&
-      config.plugins.enabled.includes('stackato-guard')&&config.platform_toolsets.cli.includes('stackato')&&
-      config.memory.memory_enabled===false&&config.memory.user_profile_enabled===false&&
-      read(join(dir,'SOUL.md'))===read(join(agentDir(role),'SOUL.md'))+'\n'+read(join(source,'policies/worker.md'))&&
-      agentSkills(role).every(s=>read(join(dir,'skills',s,'SKILL.md'))===read(join(source,'skills',s,'SKILL.md')))
-  }catch{return false}
+    writeFileSync(temp,next,{flag:'wx',mode:0o600})
+    if(!lstatSync(path).isFile()||read(path)!==previous) throw Error('Instructions changed during update.')
+    renameSync(temp,path)
+  } finally {rmSync(temp,{force:true})}
 }
+
+// The distribution is the last managed copy. Preserve local edits, and never
+// update prompts when the plugin, permissions or installed skills fail checks.
+export function profileStatus(role,{sync=false,config}={}){
+  const name='stackato-'+role
+  const dir=join(profiles,name)
+  const plugin=join(dir,'plugins/stackato-guard')
+  const installed=existsSync(join(dir,'distribution.yaml'))
+  const problem=installationIssue=>({installed,ready:false,installationIssue})
+  if(!installed) return problem('Hermes profile is missing. Install the Stackato agents.')
+  try {
+    config??=yaml(join(dir,'config.yaml'))
+    const runtime=json(join(plugin,'runtime.json'))
+    const local=yaml(join(dir,'distribution.yaml'))
+    const manifest=yaml(join(agentDir(role),'distribution.yaml'))
+    if(local.name!==manifest.name||local.version!==manifest.version)
+      return problem('Profile version mismatch. Update the Stackato agents.')
+    if(config.model.provider==='openai-codex'&&
+       (config.auth?.adopt_external_logins!==false||config.fallback_model?.length||config.fallback_model?.model))
+      return problem('Check the Codex credential and fallback settings in the Hermes profile.')
+    if(config.model.provider==='copilot'&&(!config.plugins.enabled.includes('github-copilot')||
+       !existsSync(join(dir,'plugins/github-copilot/plugin.yaml'))))
+      return problem('The Copilot plugin is missing or disabled.')
+    if(runtime.tasks!==tasks||runtime.role!==role||runtime.worker!==join(source,'scripts/worker.mjs')||
+       !['__init__.py','plugin.yaml'].every(file=>read(join(plugin,file))===read(join(pluginDir,file)))||
+       !config.plugins.enabled.includes('stackato-guard')||!config.platform_toolsets.cli.includes('stackato')||
+       config.memory.memory_enabled!==false||config.memory.user_profile_enabled!==false)
+      return problem('Check the Stackato guard, tools and memory settings in the Hermes profile.')
+    if(!agentSkills(role).every(s=>read(join(dir,'skills',s,'SKILL.md'))===read(join(source,'skills',s,'SKILL.md'))))
+      return problem('Installed skills differ from Stackato. Update the agent distribution.')
+    const path=join(dir,'SOUL.md')
+    const current=read(path), expected=instructions(role)
+    if(current!==expected){
+      const distribution=join(home,'distributions',name)
+      const baseline=join(distribution,'SOUL.md')
+      if(local.source!==distribution||!lstatSync(path).isFile()||!lstatSync(baseline).isFile()||read(baseline)!==current)
+        return problem('Local SOUL.md differs from the managed copy. Review the local changes before updating.')
+      if(!sync) return problem('Agent instructions will update on the next request.')
+      replaceInstructions(path,current,expected)
+      try { replaceInstructions(baseline,current,expected) }
+      catch(error){replaceInstructions(path,expected,current);throw error}
+    }
+    return {installed,ready:true}
+  }catch{return problem('Cannot validate the Hermes profile. Check its configuration and managed files.')}
+}
+
+export const agentReady=role=>profileStatus(role).ready
 
 // Check local credential sources only. Environment placeholders can remain
 // in Hermes' pool after the shell that exported them has exited.

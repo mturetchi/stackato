@@ -171,6 +171,8 @@ export type Project = {
   board: boolean
 }
 export type Agent = {
+  installed?: boolean
+  installationIssue?: string
   shared?: boolean
   effort: string
   recommended: ModelSettings
@@ -263,6 +265,7 @@ export type Quality = {
   criteria: { id: string; rule: string; source: string; probe: string }[]
   comparison: { before: string; current: string; files: string[]; incremental: boolean }
   findings: {
+    role?: string
     id: string
     title: string
     location: string
@@ -375,6 +378,7 @@ export type Detail = {
 }
 export type RequestRow = {
   retryPr?: number
+  canPrepareFix?: boolean
   id: string
   text: string
   stage: string
@@ -386,7 +390,18 @@ export type RequestRow = {
   requested: number
   plan: {
     chatModel?: ModelSettings & { reason: string }
-    fix?: { head: string; source: string; sameBranch?: true; count: number; target: { prId: number } }
+    reportedTarget?: { prId: number }
+    replaces?: string
+    fix?: {
+      merged?: boolean
+      reported?: boolean
+      destination?: string
+      head: string
+      source: string
+      sameBranch?: true
+      count: number
+      target: { prId: number }
+    }
     target?: { prId: number }
     suggested: string
     write: boolean

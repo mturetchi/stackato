@@ -152,8 +152,8 @@ export function Settings({
         <div>
           <h3>Hermes {health?.version}</h3>
           <p>
-            {health?.online ? 'Gateway connected' : 'Gateway unavailable'} · {health?.installed ?? 0} of 8
-            agents installed
+            {health ? (health.online ? 'Gateway connected' : 'Gateway unavailable') : 'Checking gateway…'}
+            {health && <> · {health.installed} of 8 agents installed</>}
           </p>
         </div>
         <Button variant="secondary" onClick={toggle}>
@@ -319,6 +319,7 @@ export function Settings({
             </h3>
             <Badge status={agent.status || 'unverified'} />
           </div>
+          {agent.installationIssue && <p className="warning mt-2">{agent.installationIssue}</p>}
           <p className="my-3">{agent.identity}</p>
           <p>
             {agent.provider} · {agent.model} · {agent.effort} ·{' '}
@@ -374,7 +375,8 @@ export function Settings({
                 disabled={
                   restore
                     ? !agent.override
-                    : !agent.auth ||
+                    : !agent.ready ||
+                      !agent.auth ||
                       !account?.models.includes(model) ||
                       (agent.model === model && agent.effort === effort && agent.adaptive === adaptive)
                 }
@@ -395,7 +397,7 @@ export function Settings({
           <div className="flex flex-wrap gap-2 items-center mt-5">
             <Button
               variant="secondary"
-              disabled={!agent.auth || test === 'Testing…'}
+              disabled={!agent.ready || !agent.auth || test === 'Testing…'}
               onClick={() =>
                 action(async () => {
                   setTest('Testing…')

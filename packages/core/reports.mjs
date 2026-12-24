@@ -314,7 +314,7 @@ export function reportFor(info, state, cards, boardFile) {
   }
 }
 
-function refs(repo, comparison) {
+export function refs(repo, comparison) {
   const names = [comparison.source, comparison.destination].map((name) => 'refs/heads/' + name)
   const output = execFileSync(
     'git',

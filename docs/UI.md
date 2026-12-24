@@ -38,6 +38,8 @@ The local server checks all registered boards every four seconds, including whil
 4. Open **Compare Sol and Astra** to test the whole team and run both models against the same eight cases. This uses 24 synthetic requests on the subscription. **View report** shows the results.
 5. If access or quota blocks a request, use **Refresh access** after the indicated reset, then choose **Retry** on the request or resume the blocked card. A failed conversation turn must be sent again. Stackato never substitutes another provider.
 
+Settings counts installed Hermes profiles separately from provider authentication and readiness. If Stackato updates its shared instructions, the next request refreshes each managed `SOUL.md` that still matches its installed distribution. This leaves credentials and model settings intact. A locally edited file or a failed guard check requires attention. The chat keeps your draft and displays the reason. Review the affected profile in Settings before retrying.
+
 Select the model and reasoning effort for an agent to pin its choices. Enable **Adaptive routing** to allow risk-based escalation. **Restore recommended** resets the role. New requests and assignments use the updated settings. The [model guide](MODELS.md) covers decision history, authentication and the benchmark.
 
 ## Ask for work
@@ -65,6 +67,14 @@ Try “Investigate why alerts arrive late and report the relevant business rules
 Read-only tasks use snapshots of committed work. The desktop workflow makes the local NuGet package cache available read-only for registered checks. Ordinary implementation tasks create a Git worktree at the previewed revision. **Fix findings** uses the reviewed PR source branch instead. A changed starting revision requires a fresh request.
 
 **Developer has full host access.** Confirming implementation allows repository edits, dependency installation and commits. The Developer shell can reach other files, the network and local credentials. Application-level restrictions cannot contain an unrestricted host process. Use trusted projects. Automated delivery requires a separate push checkbox, successful mandatory checks and independent approval for the exact candidate. Production deployment and automatic merge have no UI action.
+
+### Fix a new defect reported in a PR conversation
+
+Paste a single finding with a file and line number. Finish with a direct instruction on its own line, such as “Please solve it.” Stackato binds that defect to the conversation’s PR and checks the revision again before starting. Developer reproduces the issue, then QA and Reviewer check the fix. Earlier findings are not imported again.
+
+For an open PR, the confirmation identifies its source branch. For a merged PR, Stackato checks that the destination contains the original commit and proposes a new local branch from the current destination. Automatic push is disabled for this proposal. A changed revision requires fresh confirmation.
+
+If an earlier read-only run blocked at intake, **Prepare implementation** creates a separate proposal from the original message. The blocked assignment retains its original permissions. **Confirm implementation** starts the replacement.
 
 ## Publish approved commits
 

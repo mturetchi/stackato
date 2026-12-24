@@ -11,6 +11,7 @@ import {
   details,
   diff,
   fixSource,
+  reportedSource,
 } from './workspace.mjs'
 import { memory, onboard } from '../../scripts/memory.mjs'
 import { git, readRegistry } from '../../scripts/core.mjs'
@@ -18,9 +19,10 @@ process.umask(0o077)
 process.once('message', ({ job, data }) => {
   try {
     const actions = {
-      agents,
+      agents: () => agents(data.sync === true),
       pullRequests: () => openPullRequests(project(data.id).repo, data.page),
       launch: () => launch(data),
+      reportedSource: () => reportedSource(data),
       fixSource: () => fixSource(data),
       resume: () => resumeCard(data),
       rework: () => authorizeRework(data),
