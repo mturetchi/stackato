@@ -1,3 +1,4 @@
+import { profileFor } from '../../scripts/core.mjs'
 import { execFileSync, spawn } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -12,7 +13,7 @@ export function bridge(
 ): Promise<Event> {
   if (!roles.includes(role)) throw Error('Unknown role')
   const shared = data.action === 'login'
-  const profile = shared ? 'default' : 'stackato-' + role
+  const profile = shared ? 'default' : profileFor(role)
   const env = {
     ...process.env,
     HERMES_HOME: shared ? dirname(profiles) : join(profiles, profile),

@@ -1,3 +1,4 @@
+import { profiles, profileFor } from './core.mjs'
 import {modelFor,pinModel} from './models.mjs'
 import {reportFor,reviewHandoff,validateReassessment,validateCoverage} from '../packages/core/reports.mjs'
 import {homedir} from 'node:os'
@@ -19,7 +20,7 @@ function transition(info,state,actor,name,args){
     if(name==='kanban_request_review'||name==='kanban_complete'){
       const draft=assessment(state,actor)
       if(name==='kanban_request_review'){
-        if(!['qa','reviewer','architect','analyst','developer'].includes(draft.next)||args.reviewer!=='stackato-'+draft.next)
+        if(!['qa','reviewer','architect','analyst','developer'].includes(draft.next)||args.reviewer!==profileFor(draft.next))
           throw Error('Follow the assessment decision: '+draft.next)
         if(['qa','reviewer'].includes(draft.next)) gate(info,state,actor)
         if(role==='developer'&&!draft.question&&info.push&&git(checkout(info),'rev-parse','HEAD')===info.head)
@@ -32,8 +33,8 @@ function transition(info,state,actor,name,args){
     }
   }
   if(name==='kanban_request_review'){
-    if(role!=='developer'||!info.write||args.reviewer!=='stackato-reviewer')
-      throw Error('Developer must request independent review from stackato-reviewer.')
+    if(role!=='developer'||!info.write||args.reviewer!=='bmad-code-review')
+      throw Error('Developer must request independent review from bmad-code-review.')
     gate(info,state,actor)
     if(info.push&&(git(checkout(info),'rev-parse','HEAD')===info.head||git(checkout(info),'status','--porcelain')))
       throw Error('Commit the requested changes and leave a clean tree before requesting push review.')
@@ -142,6 +143,16 @@ function perform({id,root,actor,kind,name,args,rg}){
       restricted:state.restricted,corrections:state.corrections,
       authorizedRework:state.rework?.card===card?state.rework:undefined}
     if(info.action==='onboard-project'&&role==='architect') result.discovery=onboard(id,info.head,true)
+    // A review handoff keeps the Kanban card but changes the worker. Bind the
+    // official skill to the live claim instead of pinning Amelia on the card.
+    if(state.bmadRun!==run||state.bmadCard!==card){
+      const name=profileFor(role)
+      const folder=join(profiles,name,'skills',name)
+      result.bmad={name,instructions:readFileSync(join(folder,'SKILL.md'),'utf8')}
+      if(!['orchestrator','developer','reviewer'].includes(role)) result.bmad.activation=json(join(folder,'activation.json'))
+      state.bmadRun=run
+      state.bmadCard=card
+    }
   }else if(name==='assess'){
     result=assess(info,state,actor,args.assessment,automaticCorrections)
   }else if(name==='escalate'){

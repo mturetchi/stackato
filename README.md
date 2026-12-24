@@ -1,6 +1,6 @@
-# Stackato v3 · Project-aware engineering agents for Hermes
+# Stackato · BMAD on Hermes
 
-Talk to the Orchestrator in English or Romanian. Name one project and describe the outcome. Hermes runs the agents, maintains the board and schedules handoffs. Stackato binds work to that project and checks the evidence before delivery. [Release notes](docs/RELEASES.md) cover the upgrade and validation.
+Talk to the [BMad advisor](docs/BMAD.md) in English or Romanian. Name one project and describe the outcome. Hermes runs the agents, maintains the board and schedules handoffs. Stackato binds work to that project and checks the evidence before delivery. [Release notes](docs/RELEASES.md) cover the upgrade and validation.
 
 New Vivai VA worktree implementations use the [engineering quality pilot](docs/QUALITY.md). Follow each acceptance criterion, QA result and review decision in **Changes & review**.
 
@@ -13,7 +13,7 @@ Open **Stackato** from the Linux desktop or application menu. Choose **Set up ag
 After [installation and sign-in](#installation-and-additional-repositories), open the Orchestrator from any directory.
 
 ```bash
-hermes -p stackato-orchestrator
+hermes -p bmad
 ```
 
 Try “Investigate delayed alerts in FXFeedMonitor and report the business rule and the relevant tests.” For an implementation, explicitly ask for a fix or feature. The local chat tool `stackato_orchestrate` lists projects, previews the request, starts work without an existing card and reads assignment status. It uses the current Hermes user turn. Name the project again when requesting status and include the card ID. The tool accepts project IDs and unambiguous repository folder names.
@@ -45,7 +45,7 @@ The launcher recognizes common imperative requests in both languages. Questions,
 | `stackato test vivai-va "Verify the investigation contract with synthetic cases" --nuget` | QA | Reproduce and test without editing the candidate. |
 | `stackato requirements myidhub "List the acceptance cases for legacy KYC configurations"` | Analyst | Derive business rules from evidence. |
 | `stackato design feed-monitor "Propose empty and error states for the incidents list"` | Designer | Propose user flows, text wireframes and acceptance criteria. |
-| `stackato diagnose hermes-style "Check the release pipeline prerequisites"` | DevOps | Inspect CI and recovery procedures without operating infrastructure. |
+| `stackato diagnose hermes-style "Check the release pipeline prerequisites"` | Winston | Inspect CI and recovery procedures without operating infrastructure. |
 
 ## Repository access and push
 
@@ -138,7 +138,7 @@ stackato dispatch feed-monitor
 - `status` shows the board or one card's history. `path` prints the working directory. `diff` includes committed and tracked changes against the initial revision and lists new files. Inspect the new files separately.
 - `resume` unblocks a held card or retries a blocked one after resolving the cause. It reuses the assigned workspace. Create a fresh request for a newer revision.
 - On launch or resume, Stackato reuses the local Hermes gateway or starts a session gateway with the Kanban scheduler and no messaging adapters and requests a dispatch pass for up to one eligible worker on that board. Hermes chooses the next eligible card. Its dispatcher can also pick up pending work. Use `dispatch` for an additional pass, including a pending review handoff.
-- Developer requests same-card review from `stackato-reviewer`. A correction returns to Developer. The reviewer checks the rule, code, documentation, consumers and evidence. A blocked check stays visible. Branch delivery is separate from completion. Deployment and tracker actions are outside the workflow.
+- Developer requests same-card review from `bmad-code-review`. A correction returns to Developer. The reviewer checks the rule, code, documentation, consumers and evidence. A blocked check stays visible. Branch delivery is separate from completion. Deployment and tracker actions are outside the workflow.
 - Cards, worktrees and snapshots persist locally. Remove finished Git worktrees with Git's normal worktree commands once you no longer need the checkout.
 
 ## Choose the input
@@ -157,12 +157,12 @@ Offline snapshot mode uses Git archive and a private Git index as a comparison b
 
 ## Installation and additional repositories
 
-The desktop application and full test suite require Node.js 24+ and the packages installed by `npm ci`. The CLI alone requires Node.js 20+, Git, tar, Bubblewrap at `/usr/bin/bwrap`, and Hermes CLI on PATH. The installer also requires Python 3 with PyYAML. This build targets Hermes 1.0.8 and uses the standard Hermes home. Make sure the local user bin directory is on PATH.
+See [BMAD setup and migration](docs/BMAD.md) for the upgrade path. Use Node 24+, npm, Git, tar, Python 3 with PyYAML, uv, Bubblewrap and Hermes 1.0.8.
 
 ```bash
+npm ci
 node scripts/install.mjs
 stackato login
-npm ci
 node --test tests/*.test.mjs
 STACKATO_PILOT=1 node --test tests/pilot.test.mjs
 python3 tests/hermes_integration.py
@@ -172,7 +172,7 @@ stackato investigate example "Identify the main application and test commands" -
 
 The pilot and integration checks require the six sibling repositories and an installed Stackato environment. The pilot runs the real FXFeedMonitor checks with the local read-only NuGet cache. The integration test uses the installed Hermes runtime, scripted tool calls and disposable local Git repositories, including a bare push destination. It uses no model.
 
-Each [agent](agents/) has a `SOUL.md`, a native `distribution.yaml`, a `config.yaml` and a `skills.txt` selection. The installer appends [the shared operating policy](policies/worker.md), packages the selected files from twelve shared skills and installs [the guard plugin](plugins/stackato-guard/) with machine-specific paths. The Reviewer also receives Hermes’ bundled review lifecycle when available. Hermes exposes installed agents as profiles. Rerun the installer to update managed homes. It preserves local configuration changes and refuses unrelated homes with matching names. Keep credentials outside Git.
+The installer builds eight isolated [BMAD hosts](bmad/hosts.json) using the official release lock, [worker policy](policies/worker.md) and [guard plugin](plugins/stackato-guard/). See [BMAD updates](docs/BMAD.md#updating) for reproducible upgrades.
 
 For shared ChatGPT subscription access, use **Settings → Sign in with OpenAI** or run `stackato login` once. The eight installed profiles inherit the default Hermes credential pool. Automatic adoption of the separate Codex app login is disabled in Stackato profiles. `stackato doctor` checks local configuration and credential presence. Use **Test connection** or **Compare Sol and Astra** to verify inference. See the [model guide](docs/MODELS.md) for override, quota and migration behavior.
 

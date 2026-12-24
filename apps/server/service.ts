@@ -532,13 +532,13 @@ export class Workspace {
     const { text, preview } = this.prepare(c.project, input.text, id, input.mode)
     const leader = staff.find((a) => a.role === 'orchestrator')
     if (!leader?.ready)
-      throw Error('Orchestrator · ' + (leader?.installationIssue || 'Check the Hermes profile in Settings.'))
+      throw Error('BMad · ' + (leader?.installationIssue || 'Check the Hermes profile in Settings.'))
     if (!leader.auth) {
       if (leader.status === 'rate-limited')
         throw Error('OpenAI quota exhausted. Retry after the limit resets.')
       if (leader.status === 'unauthenticated')
         throw Error('Sign in to OpenAI Codex in Settings to send messages.')
-      throw Error('Cannot verify Orchestrator model access. Check the connection and retry.')
+      throw Error('Cannot verify BMad model access. Check the connection and retry.')
     }
     const request =
       input.mode !== 'chat' &&

@@ -72,6 +72,8 @@ def run(home):
         if path.is_file():
             (src/rel).parent.mkdir(parents=True,exist_ok=True)
             shutil.copy(path,src/rel)
+    shutil.copytree(SOURCE/"bmad/.hermes",src/"bmad/.hermes")
+    hosts=json.loads((src/"bmad/hosts.json").read_text())
     CLI=src/"scripts/stackato.mjs"
     wrapper=BOOT+"""
 import argparse
@@ -98,7 +100,7 @@ else:
     def setup():
         subprocess.run(["node",src/"scripts/install.mjs"],cwd=src,env=install,check=True,stdout=subprocess.PIPE)
     setup()
-    cfg=profiles/"stackato-qa/config.yaml"
+    cfg=profiles/"bmad-tea/config.yaml"
     cfg.write_text(cfg.read_text()+"\n")
     before=cfg.read_bytes()
     setup()
@@ -112,11 +114,11 @@ else:
     setup()
     assert yaml.safe_load(cfg.read_text())==custom
     cfg.write_bytes(before)
-    for agent in (src/"agents").iterdir():
-        installed=profiles/("stackato-"+agent.name)
-        assert (installed/"SOUL.md").read_text().startswith((agent/"SOUL.md").read_text())
+    for role,name in hosts.items():
+        installed=profiles/name
+        assert name in (installed/"SOUL.md").read_text()
         assert (installed/"plugins/stackato-guard/runtime.json").is_file()
-        assert all((installed/"skills"/name/"SKILL.md").is_file() for name in (agent/"skills.txt").read_text().split())
+        assert (installed/"skills"/name/"SKILL.md").is_file()
     print("Clean eight-agent installation and update passed.",flush=True)
 
     def cli(*args):
@@ -124,7 +126,7 @@ else:
 
     def worker(card,role,code,project="hermes-style"):
         board="stackato-"+project
-        name="stackato-"+role
+        name=hosts[role]
         proc=dict(env,HERMES_HOME=str(profiles/name),HERMES_PROFILE=name,HERMES_KANBAN_BOARD=board,
                   HERMES_KANBAN_DB=str(boards/board/"kanban.db"),HERMES_KANBAN_TASK=card)
         subprocess.run(RUNTIME,input=WORKER+code,text=True,env=proc,check=True,cwd=home)
@@ -160,11 +162,13 @@ ok('kanban_complete',summary='Routed to architecture for inspection.')
 """)
     onboarding=re.search(r"Card: (\w+)",cli("onboard-project","hermes-style","--hold"))[1]
     worker(onboarding,"architect","""
-assert ok(operation="context")["discovery"]
+info=ok(operation="context")
+assert info["discovery"] and info["bmad"]["name"]=="bmad-agent-architect"
+assert info["bmad"]["activation"]["agent"]["name"]=="Winston"
 ok(operation="propose",source="README.md",note="Use the policy examples for onboarding.")
 ok("kanban_complete",summary="Onboarding sources inspected.")
 """)
-    chat=dict(env,HERMES_HOME=str(profiles/"stackato-orchestrator"),HERMES_PROFILE="stackato-orchestrator")
+    chat=dict(env,HERMES_HOME=str(profiles/"bmad"),HERMES_PROFILE="bmad")
     interactive="""
 import model_tools,json
 from hermes_cli.lifecycle import invoke_hook
@@ -277,10 +281,10 @@ assert ctx['shell']=='host' and ctx['autoPush'] and ctx['branch'].startswith('co
 result=ok(operation='workspace',command='echo example > new-file && git add new-file && git commit -m example')
 assert result['status']==0,result
 assert 'error' in call('kanban_complete',summary='Self approval')
-assert 'error' in call('kanban_request_review',reviewer='stackato-reviewer',summary='No checks')
+assert 'error' in call('kanban_request_review',reviewer='bmad-code-review',summary='No checks')
 out=ok(operation='check',check='policy')
 assert out['receipt']['outcome']=='passed',out
-ok('kanban_request_review',reviewer='stackato-reviewer',summary='Added example and ran the policy tests.')
+ok('kanban_request_review',reviewer='bmad-code-review',summary='Added example and ran the policy tests.')
 """)
     assert branch not in git("-C",remote,"branch","--list")
     assert "new-file" in cli("diff","hermes-style",cards[-1])
@@ -292,9 +296,9 @@ ok('kanban_request_changes',reason='Synthetic correction required.')
 count=ok(operation='context')['corrections']
 assert count>0 and task.reasoning_effort==('xhigh' if count==1 else 'max')
 assert ok(operation='workspace',command='echo correction >> new-file && git commit -am correction')['status']==0
-assert 'error' in call('kanban_request_review',reviewer='stackato-reviewer',summary='Stale checks')
+assert 'error' in call('kanban_request_review',reviewer='bmad-code-review',summary='Stale checks')
 ok(operation='check',check='policy')
-ok('kanban_request_review',reviewer='stackato-reviewer',summary='Correction ready.')
+ok('kanban_request_review',reviewer='bmad-code-review',summary='Correction ready.')
 """)
     if os.getenv("STACKATO_UI_INTEGRATION"):
         worker(cards[-1],"reviewer","""
@@ -305,10 +309,10 @@ ok('kanban_block',reason='Remaining issue F1. Another round required.',kind='nee
         worker(cards[-1],"developer","""
 ctx=ok(operation='context')
 assert ctx['corrections']==3 and 'F1' in ctx['authorizedRework']['findings']
-assert 'error' in call('kanban_request_review',reviewer='stackato-reviewer',summary='No fresh checks')
+assert 'error' in call('kanban_request_review',reviewer='bmad-code-review',summary='No fresh checks')
 assert ok(operation='workspace',command='echo authorized >> new-file && git commit -am authorized')['status']==0
 ok(operation='check',check='policy')
-ok('kanban_request_review',reviewer='stackato-reviewer',summary='Authorized correction ready.')
+ok('kanban_request_review',reviewer='bmad-code-review',summary='Authorized correction ready.')
 """)
         worker(cards[-1],"reviewer","""
 assert 'error' in call('kanban_request_changes',reason='No automatic fourth correction')
@@ -321,7 +325,7 @@ ctx=ok(operation='context')
 assert ctx['corrections']==4 and 'F2' in ctx['authorizedRework']['findings']
 assert ok(operation='workspace',command='echo fourth >> new-file && git commit -am fourth')['status']==0
 ok(operation='check',check='policy')
-ok('kanban_request_review',reviewer='stackato-reviewer',summary='Fourth correction ready.')
+ok('kanban_request_review',reviewer='bmad-code-review',summary='Fourth correction ready.')
 """)
     worker(cards[-1],"reviewer","""
 assert task.reasoning_effort=='max'

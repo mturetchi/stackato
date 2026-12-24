@@ -2,7 +2,7 @@
 
 ## Recommended settings
 
-The first live comparison supports keeping these defaults while collecting more evidence. All roles use the Hermes provider `openai-codex`. Sol means `gpt-6.2-sol` and Astra means `gpt-6.3-astra`.
+The original v3 comparison predates BMAD. John uses the same baseline as Mary pending a separate benchmark. All roles use the Hermes provider `openai-codex`. Sol means `gpt-6.2-sol` and Astra means `gpt-6.3-astra`.
 
 | Role | Model | Effort | Why | Synthetic case |
 |---|---|---|---|---|
@@ -13,11 +13,11 @@ The first live comparison supports keeping these defaults while collecting more 
 | Reviewer | Astra | xhigh | Independently verify implementation and consumers | Detect missing-value and timing defects |
 | QA | Sol | high | Run focused repeatable checks | Detect early confirmation at 14.9 seconds |
 | Designer | Astra | high | Analyze interaction and recovery states | Identify focus and draft-loss problems |
-| DevOps | Sol | high | Diagnose a failed stage from bounded evidence | Identify a restore mismatch in CI |
+| John | Astra | high | Scope a product request | Identify archive access and recovery requirements |
 
 ## Runtime policy
 
-Role defaults live in the agent configurations. The [central routing logic](../scripts/models.mjs) combines workflow, project, request, changed component names at handoff and prior failures. It normalizes Romanian diacritics. Chat uses a per-turn gateway override. New assignments use native Kanban model, provider and reasoning controls. Model selections and reasons are recorded in the project assignment. Inspect **Changes → Model history** for each run, available token counts, duration, errors and any observed model mismatch.
+Role defaults live in [models.json](../bmad/models.json). The [central routing logic](../scripts/models.mjs) combines workflow, project, request, changed component names at handoff and prior failures. It normalizes Romanian diacritics. Chat uses a per-turn gateway override. New assignments use native Kanban model, provider and reasoning controls. Model selections and reasons are recorded in the project assignment. Inspect **Changes → Model history** for each run, available token counts, duration, errors and any observed model mismatch.
 
 Routine classification and verification use Sol medium. Routine investigation uses Sol high. Complex QA uses Astra high. Financial, identity, concurrency and cross-service work normally uses Astra xhigh. Critical and returned reviews use Astra max. The Developer and Reviewer share one card but receive independent choices on each transition. A correction returns to the Developer configuration. An explicit escalation or repeated check failures can raise effort for the next run. Blocking and resuming preserves the original permissions and correction limit.
 

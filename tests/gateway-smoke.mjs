@@ -1,5 +1,6 @@
 // Optional. Run against an installed gateway. The model fixture listens on a
 // random loopback port and the turn uses an explicit synthetic credential.
+import { profileFor } from '../scripts/core.mjs'
 import { createServer } from 'node:http'
 import { execFileSync, spawn } from 'node:child_process'
 import { join } from 'node:path'
@@ -80,7 +81,7 @@ const model = createServer(async (req, res) => {
 model.listen(0, '127.0.0.1')
 await once(model, 'listening')
 async function fixtureSession(role) {
-  const profile = 'stackato-' + role
+  const profile = profileFor(role)
   const env = { ...process.env, HERMES_PROFILE: profile, HERMES_HOME: join(profiles, profile) }
   const [python, ...args] = JSON.parse(
     execFileSync('hermes', ['--print-runtime-command'], { encoding: 'utf8', env }),

@@ -1,10 +1,11 @@
+import { instructions } from '../scripts/agents.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs'
-import { source, git, roles, json, read } from '../scripts/core.mjs'
+import { source, git, roles, json } from '../scripts/core.mjs'
 import { sandbox } from '../scripts/workspace.mjs'
 import { snapshot } from '../scripts/snapshot.mjs'
 
@@ -20,7 +21,7 @@ function fixture(t,write=true) {
 
 test('all agents and project briefs are present',()=>{
   assert.equal(roles.length,8)
-  for(const role of roles) assert.match(read(join(source,'agents',role,'SOUL.md')),/^# Stackato /)
+  for(const role of roles) assert.match(instructions(role),/^# BMAD /)
   assert.equal(Object.keys(json(join(source,'projects/catalog.json'))).length,6)
 })
 test('only developer edits the snapshot and its Git index stays protected',t=>{

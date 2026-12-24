@@ -10,7 +10,16 @@ export const home = join(homedir(), '.local/share/stackato')
 export const tasks = join(home, 'tasks')
 export const registry = join(home, 'projects.json')
 export const profiles = join(homedir(), '.hermes/profiles')
-export const roles = ['orchestrator','architect','developer','reviewer','qa','analyst','designer','devops']
+import hosts from '../bmad/hosts.json' with {type:'json'}
+export const roles = Object.keys(hosts)
+export function profileFor(role) {
+  if (!Object.hasOwn(hosts,role)) throw Error('Unknown BMAD role: '+role)
+  return hosts[role]
+}
+// Historical task runs keep the profile name used by Hermes at execution time.
+export function roleFor(name) {
+  return roles.find(role => hosts[role] === name) ?? name?.replace(/^stackato-/, '')
+}
 export const board = id => 'stackato-' + id
 export const read = file => readFileSync(file,'utf8')
 export const json = file => JSON.parse(read(file))

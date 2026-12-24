@@ -11,7 +11,6 @@ import {
   Network,
   PenTool,
   ScanFace,
-  Server,
   ShieldCheck,
   SquareTerminal,
   Workflow,
@@ -35,17 +34,28 @@ export type {
   Line,
   RequestRow,
 } from '../../../packages/contracts/index'
+const bmadNames: Record<string, string> = {
+  orchestrator: 'BMad',
+  developer: 'Amelia',
+  reviewer: 'BMAD Reviewer',
+  qa: 'Murat',
+  architect: 'Winston',
+  analyst: 'Mary',
+  designer: 'Sally',
+  pm: 'John',
+}
 export const roleName = (role: string) =>
-  role === 'qa' ? 'QA' : role === 'devops' ? 'DevOps' : role[0].toUpperCase() + role.slice(1)
+  bmadNames[role] ||
+  (role === 'qa' ? 'QA' : role === 'devops' ? 'DevOps' : role[0].toUpperCase() + role.slice(1))
 export const profiles: Record<string, [LucideIcon, string, string]> = {
-  orchestrator: [Workflow, '#56d9bd', 'Coordination'],
+  orchestrator: [Workflow, '#56d9bd', 'BMAD advisor'],
   architect: [Layers, '#a890fa', 'Architecture'],
   analyst: [ClipboardList, '#7bb7ff', 'Business rules'],
-  developer: [CodeXml, '#73dda5', 'Implementation'],
+  developer: [CodeXml, '#73dda5', 'Developer'],
   reviewer: [FileSearch, '#ffba66', 'Code review'],
-  qa: [ShieldCheck, '#69caf5', 'Quality assurance'],
+  qa: [ShieldCheck, '#69caf5', 'Test architect'],
   designer: [PenTool, '#f68ebe', 'UX and interfaces'],
-  devops: [Server, '#94a6ff', 'Infrastructure'],
+  pm: [ClipboardList, '#94a6ff', 'Product management'],
 }
 const repos: Record<string, [LucideIcon, string]> = {
   'feed-monitor': [Activity, '#56d9bd'],

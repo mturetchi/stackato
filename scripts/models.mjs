@@ -1,9 +1,10 @@
+import { profileFor } from './core.mjs'
 import { join } from 'node:path'
 import { existsSync } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
 import { profiles, home, save, roles, source, board } from './core.mjs'
 import { execFileSync } from 'node:child_process'
-import { agentDir, yaml } from './agents.mjs'
+import { hostConfig, yaml } from './agents.mjs'
 
 export const codex = 'openai-codex'
 export const sol = 'gpt-6.2-sol'
@@ -16,9 +17,9 @@ const fields = (c) => ({
 })
 export function definition(role) {
   if (!roles.includes(role)) throw Error('Unknown agent.')
-  return fields(yaml(join(agentDir(role), 'config.yaml')))
+  return fields(hostConfig(role))
 }
-export const settingsFile = (role) => join(profiles, 'stackato-' + role, 'config.yaml')
+export const settingsFile = (role) => join(profiles, profileFor(role), 'config.yaml')
 export function effective(role, config = yaml(settingsFile(role))) {
   const recommended = definition(role)
   const current = fields(config)

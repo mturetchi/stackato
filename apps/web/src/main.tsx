@@ -218,7 +218,7 @@ function Preview({
       {prFailure && !row.card && <p className="mt-2">Review did not start. No Kanban card was created.</p>}
       {plan.chatModel && (
         <p className="text-xs">
-          Orchestrator · {plan.chatModel.model} · {plan.chatModel.effort} · {plan.chatModel.reason}
+          BMad · {plan.chatModel.model} · {plan.chatModel.effort} · {plan.chatModel.reason}
         </p>
       )}
       <p className="my-2">
@@ -717,7 +717,7 @@ function App({ prefs }: { prefs: any }) {
                         <div key={i} className={'message ' + m.role}>
                           {m.role === 'assistant' && (
                             <h3>
-                              <Glyph name="orchestrator" small /> Orchestrator
+                              <Glyph name="orchestrator" small /> BMad
                             </h3>
                           )}
                           {m.role === 'assistant' &&
@@ -744,7 +744,7 @@ function App({ prefs }: { prefs: any }) {
                       <div className="message assistant">
                         <h3>
                           <LoaderCircle className="spin" />{' '}
-                          {data.tool ? 'Coordinating agents' : 'Orchestrator'}
+                          {data.tool ? 'Coordinating agents' : 'BMad'}
                         </h3>
                         {r.plan.fix ? 'Preparing confirmation…' : data.stream}
                       </div>
@@ -1121,7 +1121,7 @@ function App({ prefs }: { prefs: any }) {
             ) : (
               <>
                 <div className="group">
-                  Engineering team <span>{staff.length || 8}</span>
+                  BMAD team <span>{staff.length || 8}</span>
                 </div>
                 <AgentList agents={staff} cards={board} open={configure} />
               </>

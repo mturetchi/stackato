@@ -1,0 +1,10 @@
+{
+  "orchestrator": "bmad",
+  "architect": "bmad-agent-architect",
+  "developer": "bmad-agent-dev",
+  "reviewer": "bmad-code-review",
+  "qa": "bmad-tea",
+  "analyst": "bmad-agent-analyst",
+  "designer": "bmad-agent-ux-designer",
+  "pm": "bmad-agent-pm"
+}

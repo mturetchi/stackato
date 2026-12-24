@@ -6,7 +6,7 @@ import { cases, score, report } from '../scripts/benchmark.mjs'
 
 test('All managed profiles use role-specific Codex defaults', () => {
   for (const role of roles) {
-    const small = ['orchestrator', 'qa', 'devops'].includes(role)
+    const small = ['orchestrator', 'qa'].includes(role)
     const deep = ['reviewer', 'developer', 'architect'].includes(role)
     assert.deepEqual(definition(role), {
       provider: codex,
@@ -48,7 +48,7 @@ test('Routing considers workflow, locale, project, components, review and escala
     ['analyst', 'requirements', 'Verifică regulile pentru alerte', astra, 'xhigh'],
     ['reviewer', 'review-change', 'Race condition', astra, 'max'],
     ['reviewer', 'review-change', 'Review documentation', astra, 'xhigh'],
-    ['devops', 'diagnose', 'Concurrent deployment', astra, 'xhigh'],
+    ['architect', 'diagnose', 'Concurrent deployment', astra, 'xhigh'],
   ]
   for (const [role, workflow, request, model, effort] of decisions) {
     const selection = selectModel({ id: 'feed-monitor', workflow, request }, role, {

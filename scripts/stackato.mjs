@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { profileFor, roleFor } from './core.mjs'
 import {targetFor} from './review.mjs'
 import {pilot,stages as pilotStages} from './quality-policy.mjs'
 import {effective} from './models.mjs'
@@ -44,7 +45,7 @@ function doctor(projects) {
   function check(ok,label){ console.log(ok?'OK':'FAIL',label); if(!ok) errors++ }
   const missing=[]
   for (const role of roles) {
-    const name='stackato-'+role
+    const name=profileFor(role)
     const {ready,installationIssue}=profileStatus(role)
     if(!ready){check(false,name+' · '+installationIssue);continue}
     const cfg=effective(role)
@@ -161,8 +162,8 @@ function main() {
     }
     if(task.status!=='blocked') throw Error('Only blocked cards need resume. Use dispatch for pending work.')
     if(options.preview) return console.log('Would resume',id,card)
-    if(!profileReady(task.assignee.replace(/^stackato-/,''))) throw Error('Install the assigned Stackato profile before resuming.')
-    checkQuota([task.assignee.replace(/^stackato-/,'')])
+    if(!profileReady(roleFor(task.assignee))) throw Error('Install the assigned Stackato profile before resuming.')
+    checkQuota([roleFor(task.assignee)])
     console.log(resume(info,task))
     if(!options['no-dispatch']) dispatch(id)
     return

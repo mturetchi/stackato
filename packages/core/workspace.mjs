@@ -1,3 +1,4 @@
+import { profileFor, roleFor } from '../../scripts/core.mjs'
 import { commentStatus, reportFor, reviewHandoff, refs } from './reports.mjs'
 import { createHash } from 'node:crypto'
 import {
@@ -59,7 +60,7 @@ export function projects() {
 }
 export function agents(sync = false) {
   return roles.map((role) => {
-    const dir = join(profiles, 'stackato-' + role)
+    const dir = join(profiles, profileFor(role))
     try {
       const config = yaml(join(dir, 'config.yaml'))
       return {
@@ -339,7 +340,7 @@ function summarize(id, list) {
     root: roots.get(r.workspace_path),
     card: r.id,
     title: r.title,
-    role: r.assignee?.replace(/^stackato-/, ''),
+    role: roleFor(r.assignee),
     status: r.status,
     created: r.created_at * 1000,
     started: r.started_at ? r.started_at * 1000 : undefined,
@@ -395,7 +396,7 @@ function reworkOffer(info, state, task) {
     state.delivery ||
     !(state.corrections >= automaticCorrections) ||
     !['blocked', 'triage'].includes(task?.status) ||
-    !(task.assignee === 'stackato-reviewer' || (info.pilot && task.assignee === 'stackato-qa')) ||
+    !(roleFor(task.assignee) === 'reviewer' || (info.pilot && roleFor(task.assignee) === 'qa')) ||
     (info.pilot &&
       (state.quality?.history.at(-1)?.next !== 'block' ||
         state.quality.history.at(-1).run !== task.blocked_review)) ||
@@ -411,7 +412,7 @@ function reworkOffer(info, state, task) {
     if (
       info.push ||
       info.pilot ||
-      task.assignee !== 'stackato-reviewer' ||
+      roleFor(task.assignee) !== 'reviewer' ||
       local.card !== task.id ||
       local.fingerprint !== state.fingerprint ||
       state.handoff.run !== 'local-' + local.commit ||
@@ -477,7 +478,7 @@ export function authorizeRework({ key, confirm, push, run, fingerprint, recovery
 }
 export function resumeCard({ key, text, allowWrite, push }) {
   const { info, task } = locate(key)
-  if (!roles.includes(task.assignee.replace(/^stackato-/, ''))) throw Error('Unknown agent.')
+  if (!roles.includes(roleFor(task.assignee))) throw Error('Unknown agent.')
   if (!!info.write !== allowWrite || !!info.push !== push)
     throw Error('Confirm the existing assignment permissions before resuming.')
   resume(info, task, text)

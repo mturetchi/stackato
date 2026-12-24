@@ -43,7 +43,7 @@ try {
   await page.locator('#model').waitFor()
   assert.equal(await page.locator('#model').inputValue(), 'gpt-6.3-astra')
   assert.equal(await page.getByLabel('Reasoning', { exact: false }).inputValue(), 'xhigh')
-  assert.equal(await page.locator('.rolegrid button.selected').innerText(), 'Reviewer')
+  assert.equal(await page.locator('.rolegrid button.selected').innerText(), 'BMAD Reviewer')
   await page.screenshot({ path: '/tmp/stackato-settings.png', animations: 'disabled' })
   await button('Chat').click()
   assert.equal(await page.locator('textarea').inputValue(), 'Investigate why ')

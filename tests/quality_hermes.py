@@ -38,13 +38,13 @@ report=dict(evidence=[dict(id=c['id'],proof='Verified '+c['id']+' by checking th
 """
     for i in range(2):
         worker(card,"developer","""
-assert 'error' in call('kanban_request_review',reviewer='stackato-reviewer',summary='Skip QA')
+assert 'error' in call('kanban_request_review',reviewer='bmad-code-review',summary='Skip QA')
 assert ok(operation='workspace',command='echo example >> example && git add example && git commit -m example')['status']==0
 """+setup+"""
 assert 'error' in call(operation='assess',assessment={**report,'evidence':[]})
 assert ok(operation='assess',assessment=report)['next']=='qa'
-assert 'error' in call('kanban_request_review',reviewer='stackato-reviewer',summary='Skip QA')
-ok('kanban_request_review',reviewer='stackato-qa',summary='Self-review passed.')
+assert 'error' in call('kanban_request_review',reviewer='bmad-code-review',summary='Skip QA')
+ok('kanban_request_review',reviewer='bmad-tea',summary='Self-review passed.')
 ""","vivai-va")
         worker(card,"qa",setup+"""
 assert q['phase']=='verification'
@@ -60,13 +60,13 @@ class Probe(unittest.TestCase):
 PY''')
 assert probe['status']==0,probe
 assert ok(operation='assess',assessment=report)['next']=='reviewer'
-ok('kanban_request_review',reviewer='stackato-reviewer',summary='Adversarial checks passed.')
+ok('kanban_request_review',reviewer='bmad-code-review',summary='Adversarial checks passed.')
 ""","vivai-va")
         if not i:
             worker(card,"reviewer",setup+"""
 report['findings']=[dict(title='Second line missing',criterion='AC2',location='example:1',origin='regression',severity='high',proof='Only one line present.',blocker=True)]
 assert ok(operation='assess',assessment=report)['next']=='developer'
-ok('kanban_request_review',reviewer='stackato-developer',summary='F1 needs another example.')
+ok('kanban_request_review',reviewer='bmad-agent-dev',summary='F1 needs another example.')
 ""","vivai-va")
         else:
             worker(card,"reviewer",setup+"""
@@ -129,12 +129,12 @@ ok('kanban_complete',summary='Fix the attached example finding.')
     short=setup.replace("len(q['criteria'])==2", "len(q['criteria'])==1 and q['requiredFindings']==['PR1']")
     worker(card,'developer',"""
 assert ok(operation='assess',assessment=dict(escalate='analyst',reason='Which example is required?'))['next']=='analyst'
-ok('kanban_request_review',reviewer='stackato-analyst',summary='Clarify the example.')
+ok('kanban_request_review',reviewer='bmad-agent-analyst',summary='Clarify the example.')
 """,'vivai-va')
     worker(card,'analyst',"""
 assert ok(operation='context')['quality']['phase']=='escalation'
 assert ok(operation='assess',assessment=dict(recommendation='Use the documented example.'))['next']=='developer'
-ok('kanban_request_review',reviewer='stackato-developer',summary='Use the documented example.')
+ok('kanban_request_review',reviewer='bmad-agent-dev',summary='Use the documented example.')
 """,'vivai-va')
     worker(card,'developer',"""
 assert 'error' in call(operation='assess',assessment=dict(escalate='analyst',reason='Repeat consultation.'))
@@ -142,8 +142,8 @@ assert ok(operation='workspace',command='test $(git branch --show-current) = VA-
 """+short+"""
 assert 'error' in call(operation='assess',assessment={**report,'reassessment':[]})
 assert ok(operation='assess',assessment=report)['next']=='qa'
-assert 'error' in call('kanban_request_review',reviewer='stackato-reviewer',summary='Skip QA')
-ok('kanban_request_review',reviewer='stackato-qa',summary='Verify PR1.')
+assert 'error' in call('kanban_request_review',reviewer='bmad-code-review',summary='Skip QA')
+ok('kanban_request_review',reviewer='bmad-tea',summary='Verify PR1.')
 """,'vivai-va')
     worker(card,'qa',short+"""
 assert 'error' in call(operation='assess',assessment=report)
@@ -155,7 +155,7 @@ class Probe(unittest.TestCase):
         self.assertTrue(pathlib.Path('/tmp/candidate/example').is_file())
 PYTEST''')['status']==0
 assert ok(operation='assess',assessment=report)['next']=='reviewer'
-ok('kanban_request_review',reviewer='stackato-reviewer',summary='Verified example.')
+ok('kanban_request_review',reviewer='bmad-code-review',summary='Verified example.')
 """,'vivai-va')
     worker(card,'reviewer',short+"""
 assert 'error' in call(operation='assess',assessment={**report,'reassessment':[]})

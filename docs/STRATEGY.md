@@ -1,6 +1,6 @@
 # Stackato · Choosing the right agent for each task
 
-**Pilot proposal · December 22, 2026**
+**Historical proposal · December 22, 2026.** See the [current BMAD hosts](BMAD.md) for the active configuration.
 
 Use **Hermes Kanban as the sole orchestrator** and **Stackato for local rules** that connect each request to a project, workspace, and set of checks. Start with three existing profiles for everyday work, `architect`, `developer`, and `qa`. A single agent can handle a straightforward investigation. Require an [independent review of code, documentation, and business logic](../skills/behavior-review/SKILL.md) before accepting a change. Keep the full six-role AutoDev workflow available for product initiatives.
 

@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os'
 import {mkdtempSync,rmSync,writeFileSync,symlinkSync,existsSync} from 'node:fs'
 import {source,git,json,save,mkdir,read} from '../scripts/core.mjs'
 import {snapshot} from '../scripts/snapshot.mjs'
-import {initialize,refresh,skills,flows,selectSkills,resumeState} from '../scripts/workflows.mjs'
+import {initialize,refresh,flows,selectSkills,resumeState} from '../scripts/workflows.mjs'
 import {gate,verify} from '../scripts/verification.mjs'
 
 function setup(t){
@@ -14,13 +14,15 @@ function setup(t){
   t.after(()=>rmSync(dir,{recursive:true,force:true}))
   return dir
 }
-test('skill routing matches workflow and project',()=>{
-  assert.equal(new Set(skills).size,12)
-  for(const skill of skills) assert.ok(read(join(source,'skills',skill,'SKILL.md')).includes('name: '+skill+'\n'))
+test('BMAD routes use upstream entry points and independent review',()=>{
+  const lock=json(join(source,'bmad/skills-lock.json'))
   assert.deepEqual(flows['fix-bug'],['analyst','architect','qa','developer'])
-  assert.deepEqual(selectSkills({id:'vivai-chat',request:'retry'},'orchestrator'),['maintenance-intake'])
-  assert.ok(selectSkills({id:'vivai-chat',request:'check migrations'},'reviewer').includes('migration-review'))
-  assert.ok(selectSkills({id:'vivai-va',request:'review'},'reviewer').includes('retry-safety'))
+  for(const [role,name] of Object.entries(json(join(source,'bmad/hosts.json')))){
+    assert.match(lock.skills[name].commit,/^[0-9a-f]{40}$/)
+    assert.deepEqual(selectSkills({id:'vivai-chat',request:'retry'},role),[name])
+  }
+  assert.deepEqual(selectSkills({},'reviewer'),['bmad-code-review'])
+  assert.deepEqual(selectSkills({},'qa'),['bmad-tea'])
 })
 test('old and new commands preview safely on each project',t=>{
   const HOME=setup(t)

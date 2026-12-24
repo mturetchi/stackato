@@ -1,3 +1,4 @@
+import { profileFor, roleFor } from './core.mjs'
 import {modelFor,pinModel} from './models.mjs'
 import {stages} from './quality-policy.mjs'
 import {startQuality} from './quality.mjs'
@@ -10,25 +11,8 @@ import {inspectCandidate,required,gate} from './verification.mjs'
 
 export const flows=json(join(source,'workflows/routes.json'))
 export const automaticCorrections=2
-export const skills=['maintenance-intake','behavior-review','contract-compatibility','incident-timeline','retry-safety',
-  'impact-analysis','bug-reproduction','regression-testing','migration-review','build-diagnosis','dependency-review','data-integrity-check']
-export function selectSkills({action,workflow,request,id},role){
-  action=workflow||action
-  const out=new Set(['maintenance-intake'])
-  const add=(...names)=>names.forEach(name=>out.add(name))
-  if(role==='orchestrator') return [...out]
-  if(['architect','analyst','developer','reviewer'].includes(role)) add('impact-analysis')
-  if(role==='reviewer') add('behavior-review')
-  if(role==='qa'||role==='developer') add('regression-testing')
-  if(role==='devops'||/build|pipeline|compile/i.test(request)) add('build-diagnosis')
-  if(action==='fix-bug'||role==='qa') add('bug-reproduction','incident-timeline')
-  if(/migrat|schema|ef core/i.test(request)) add('migration-review','data-integrity-check')
-  if(/dependenc|package|upgrade/i.test(request)||id==='hermes-style') add('dependency-review')
-  if(/api|contract|webhook|protocol/i.test(request)||['fxmaniacs','myidhub'].includes(id)) add('contract-compatibility')
-  if(/reconnect|retry|duplicate/i.test(request)||['vivai-va','vivai-chat'].includes(id)) add('retry-safety')
-  if(/money|precision|integrity/i.test(request)||id==='feed-monitor') add('data-integrity-check')
-  const installed=agentSkills(role)
-  return [...out].filter(skill=>installed.includes(skill))
+export function selectSkills(info,role){
+  return agentSkills(role)
 }
 export const file=(info,name)=>join(dirname(info.workspace),name)
 export function event(info,type,details={}){
@@ -90,7 +74,7 @@ export function addCard(info,role,parent,stage=role){
     info.checkout?(info.push?'Commit the requested files before verification. Stackato pushes the approved commit to origin after review.':'Use the repository and normal Git tools. Never push from the shell.'):'Private Git index. Check git diff -- and git ls-files --others --exclude-standard. No remotes, publishing or deployment.',
     role==='orchestrator'?(stage==='report'?'Final report. Use progress, reconcile prior results and report delivery.':'Intake. Use context, route once, then complete to release dependencies.'):
     info.pilot?'Quality pilot. Follow context.quality.phase and instructions for the current owner. Only Developer may edit. The assessment selects the next reviewer.':
-    role==='developer'?'Implement in the assigned workspace. Request same-card review from stackato-reviewer.':'Read-only stage. Report evidence without editing.',
+    role==='developer'?'Implement in the assigned workspace. Request same-card review from bmad-code-review.':'Read-only stage. Report evidence without editing.',
     info.comparison && role==='reviewer'?'For this PR include revision, base, comparison_sha256, fingerprint and findings in kanban_complete metadata. Copy context revision, baseline, comparison.sha256 and fingerprint respectively. Provide a findings array with one object per issue. Include title (specific short headline), severity (critical, high, medium, low or info), location (repo/path:line), finding (problem and impact), suggestion (concrete fix) and optional related locations. Use a changed line where appropriate. Keep each finding independently understandable as a Bitbucket comment. Omit credentials and private notes. Include checks and limitations as separate string arrays. Never post comments yourself.':'',
     role==='qa'&&action==='fix-bug'?'Reproduce the defect and hand the failing example to Developer. A reproduced failure is expected at this stage.':'',
     role==='architect'&&action==='onboard-project'?'Validate discovered sources and propose reusable facts with operation propose.':'',
@@ -98,9 +82,9 @@ export function addCard(info,role,parent,stage=role){
     info.nuget?'Read-only NuGet cache mounted.':'No NuGet cache mounted.',
     readRegistry()[id].brief,'User request:',request
   ].filter(Boolean).join('\n')
-  const args=['create','--assignee','stackato-'+role,'--workspace','dir:'+workspace,'--body',body,
+  const args=['create','--assignee',profileFor(role),'--workspace','dir:'+workspace,'--body',body,
     '--created-by','stackato','--max-runtime','30m','--max-retries','1','--completion-contract','local-only',
-    '--idempotency-key',assignment+'/'+stage,...selectSkills(info,role).flatMap(s=>['--skill',s]),'--json']
+    '--idempotency-key',assignment+'/'+stage,'--json']
   if(parent) args.push('--parent',parent)
   else args.push('--initial-status','blocked')
   const task=JSON.parse(kanban(id,...args,'--',action+' · '+role+' · '+request.slice(0,80)))
@@ -128,7 +112,7 @@ export function resumeState(info,task){
     // Only migrate locally created v1 cards with their original assignment line.
     if(task.created_by!=='stackato'||!task.body.split('\n').includes('Workspace tool assignment: '+info.id+'/'+basename(dirname(info.workspace))))
       throw Error('Unrecognized legacy card.')
-    const role=task.assignee.replace(/^stackato-/,'')
+    const role=roleFor(task.assignee)
     Object.assign(info,{cards:{[task.id]:role},action:info.write?'build':'review',request:task.title})
     initialize(info)
   }

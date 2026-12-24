@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {join} from 'node:path'
-import {roles,json,source} from '../scripts/core.mjs'
-import {agentDir,agentSkills,yaml} from '../scripts/agents.mjs'
+import {roles,profileFor,json,source} from '../scripts/core.mjs'
+import {hostConfig,manifestFor,agentSkills} from '../scripts/agents.mjs'
 import {identify,intent} from '../scripts/routing.mjs'
 import {flows,selectSkills} from '../scripts/workflows.mjs'
 
@@ -10,10 +10,10 @@ const catalog=json(join(source,'projects/catalog.json'))
 const projects=Object.fromEntries(Object.entries(catalog).map(([id,p])=>[id,{repo:'/repos/'+p.directory}]))
 test('native distributions own the plugin and package only selected skills',()=>{
   for(const role of roles){
-    const manifest=yaml(join(agentDir(role),'distribution.yaml'))
-    assert.equal(manifest.name,'stackato-'+role)
+    const manifest=manifestFor(role)
+    assert.equal(manifest.name,profileFor(role))
     assert.ok(manifest.distribution_owned.includes('plugins/stackato-guard'))
-    assert.ok(yaml(join(agentDir(role),'config.yaml')).plugins.enabled.includes('stackato-guard'))
+    assert.ok(hostConfig(role).plugins.enabled.includes('stackato-guard'))
     for(const action of Object.keys(flows)){
       for(const skill of selectSkills({action,id:'feed-monitor',request:'retry API and migration'},role))
         assert.ok(agentSkills(role).includes(skill))

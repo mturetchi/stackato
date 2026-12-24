@@ -47,12 +47,12 @@ def _invoke(kind, name, args):
                                "FROM tasks WHERE id=?", (card,)).fetchone()
             if not row or row[2] != str(root):
                 raise ValueError("Unknown workspace.")
-            if kind != "after" and (row[0] != "running" or row[1] != "stackato-" + CONFIG["role"] or
+            if kind != "after" and (row[0] != "running" or row[1] != CONFIG["profile"] or
                                     row[3] != run or row[4] != lock or (row[5] or 0) <= time.time()):
                 raise ValueError("Expired or mismatched Kanban claim.")
             if kind == "after" and not conn.execute(
                 "SELECT 1 FROM task_runs WHERE task_id=? AND id=? AND ended_at IS NOT NULL AND profile=? AND claim_lock=?",
-                (card, run, "stackato-" + CONFIG["role"], lock)).fetchone():
+                (card, run, CONFIG["profile"], lock)).fetchone():
                 raise ValueError("Transition has not landed.")
         finally:
             conn.close()

@@ -1,0 +1,5 @@
+# Each Stackato task has one isolated checkout.
+[modules."core-tools"]
+design_system = ""
+[modules."method"]
+repo_topology = "monorepo"
