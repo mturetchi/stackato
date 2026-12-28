@@ -497,6 +497,7 @@ try {
         url: 'https://bitbucket.org/fixture/test/pull-requests/1',
         prId: 1,
         files: 719,
+        discussion: { available: true, count: 3, threads: [{ id: 123, resolved: false }] },
         excluded: ['.env'],
         source: 'example',
         destination: 'main',
@@ -508,6 +509,7 @@ try {
             reported: at + 1000,
             verdict: 'changes-required',
             current: true,
+            discussion: [{ threadId: 123, status: 'open', evidence: 'Reproduced after the reply.' }],
             reassessment: [
               {
                 title: 'Old check',
@@ -519,10 +521,12 @@ try {
             checks: ['Passed'],
             limits: [],
             evidence: [],
-            findings: ['a', 'b'].map((k, i) => ({
+            findings: ['a', 'b', 'c'].map((k, i) => ({
               id: k.repeat(64),
               location: 'path.md:10',
-              anchor: i ? { path: 'path.md' } : { path: 'path.md', line: 10 },
+              threadId: i === 2 ? 123 : undefined,
+              anchor:
+                i === 2 ? { parentCommentId: 123 } : i ? { path: 'path.md' } : { path: 'path.md', line: 10 },
               severity: 'medium',
               related: [],
               problem: 'Example problem',
@@ -561,7 +565,9 @@ try {
   await input.fill('')
   await review.getByText('Prior findings · 1 of 2 fixed since abcd1111').waitFor()
   await review.getByText('The guard still skips empty lists.').waitFor()
-  assert.equal(await review.locator('article').count(), 2)
+  assert.equal(await review.locator('article').count(), 3)
+  await review.getByText('Thread assessments · 1').click()
+  await review.getByText('Reproduced after the reply.').waitFor()
   assert.ok((await page.locator('.message time').count()) >= 4)
   assert.equal(
     await review.getByText(/^Created ·/).getAttribute('datetime'),
@@ -577,6 +583,11 @@ try {
   const dialog = page.getByRole('dialog')
   await dialog.getByText('Inline · path.md:10').waitFor()
   await dialog.getByText('File · path.md').waitFor()
+  await dialog.getByText('Reply to thread #123').waitFor()
+  const reply = dialog.getByRole('checkbox').last()
+  assert.equal(await reply.isChecked(), false)
+  await reply.check()
+  await reply.uncheck()
   assert.equal(await dialog.getByText('General PR comment').count(), 0)
   await dialog.getByText(/PR #1 moved from/).waitFor()
   await dialog.getByRole('button', { name: 'Review latest revision' }).waitFor()

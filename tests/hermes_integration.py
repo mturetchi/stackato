@@ -95,6 +95,9 @@ else:
     launcher.write_text("#!/bin/sh\nif [ \"$1\" = --print-runtime-command ]; then echo "+shlex.quote(NATIVE_COMMAND)+"; exit; fi\nexec "+shlex.join(RUNTIME[:-1]+[wrapper])+' "$@"\n')
     launcher.chmod(0o700)
     env["PATH"]=str(bin_dir)+":"+env["PATH"]
+    if os.getenv("STACKATO_UI_INTEGRATION"):
+        subprocess.run(["node",SOURCE/"tests/projects-smoke.mjs"],check=True,
+                       env=dict(env,STACKATO_TEST_KANBAN="isolated"))
     # Keep this offline. A different model provider needs no catalog download.
     install=dict(env)
     def setup():
@@ -426,7 +429,8 @@ assert ok(operation='workspace',command='echo edited > local-file')['status']==0
 ok("kanban_block",reason="End of sandbox exercise",kind="needs_input")
 """)
     assert (repo/"local-file").read_text()=="edited\n"
-    projects=json.loads((SOURCE/"projects/catalog.json").read_text())
+    projects=json.loads(subprocess.check_output(["node","--input-type=module","-e",
+        "import {defaults} from './projects/defaults.mjs'; console.log(JSON.stringify(defaults))"],cwd=SOURCE))
     for project,entry in projects.items():
         if project!="demo-foxtrot":
             cli("register",project,str(SOURCE.parent/entry["directory"]))

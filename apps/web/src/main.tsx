@@ -1,4 +1,6 @@
 import { ConversationHistory, ConversationRow, RemoveConversation } from './Conversations'
+import { Metrics } from './Metrics'
+import { defaultScope } from '../../../packages/contracts/metrics'
 import { StopTasks } from './Stop'
 import { AgentTimeline } from './RunActivity'
 import { Notifications } from './Notifications'
@@ -14,6 +16,7 @@ import { useState, useEffect, useLayoutEffect, useRef, type ReactNode } from 're
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import Markdown from 'react-markdown'
 import {
+  ChartNoAxesCombined,
   ArrowUp,
   Square,
   ArrowUpRight,
@@ -69,8 +72,9 @@ import {
   type Thread,
   type RequestRow,
 } from './ui'
-import { AgentList, Settings, Team, Projects, Memory, Board, TaskPage, Rework, type Action } from './Panels'
+import { AgentList, Settings, Team, Memory, Board, TaskPage, Rework, type Action } from './Panels'
 import '@fontsource-variable/inter'
+import { Projects } from './Projects'
 import './style.css'
 
 const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } })
@@ -96,10 +100,10 @@ const nav = [
   ['tasks', 'Tasks', Columns3],
   ['changes', 'Changes', GitPullRequest],
   ['agents', 'Agents', Users],
+  ['metrics', 'Metrics', ChartNoAxesCombined],
   ['memory', 'Memory', Database],
 ] as const
-const order = ['demo-alpha', 'sampleBravo', 'sampleCharlie', 'demo-delta', 'demo-echo', 'demo-foxtrot']
-type Page = 'chat' | 'tasks' | 'changes' | 'agents' | 'memory' | 'settings' | 'projects'
+type Page = 'chat' | 'tasks' | 'changes' | 'agents' | 'memory' | 'metrics' | 'settings' | 'projects'
 
 function Welcome({
   name,
@@ -455,13 +459,15 @@ function Preview({
   )
 }
 function App({ prefs }: { prefs: any }) {
-  const [project, setProject] = useState<string>(prefs.project || 'demo-alpha')
+  const [project, setProject] = useState<string>(prefs.project || '')
   const [conversation, setConversation] = useState<string>(prefs.conversation || '')
   const [page, setPage] = useState<Page>('chat')
+  const [metricScope, setMetricScope] = useState(defaultScope)
   const [role, setRole] = useState('orchestrator')
   const [light, setLight] = useState(prefs.theme === 'light')
   const [left, setLeft] = useState(window.innerWidth >= 850)
   const [right, setRight] = useState(window.innerWidth >= 1120)
+  const showActivity = right && page !== 'metrics'
   const [history, setHistory] = useState(false)
   const [picker, setPicker] = useState(false)
   const [removing, setRemoving] = useState<Conversation | null>(null)
@@ -497,10 +503,35 @@ function App({ prefs }: { prefs: any }) {
   const projects = useQuery({
     queryKey: ['projects'],
     queryFn: () => api<Project[]>('projects'),
+    refetchOnWindowFocus: true,
     refetchInterval: 30000,
   })
-  const list = [...(projects.data || [])].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
+  const list = [...(projects.data || [])].sort((a, b) =>
+    a.name.localeCompare(b.name, 'en', { numeric: true }),
+  )
   const selected = list.find((p) => p.id === project)
+  useEffect(() => {
+    if (!projects.data) return
+    if (metricScope.project && !list.some((p) => p.id === metricScope.project))
+      setMetricScope((scope) => ({ ...scope, project: '' }))
+    if (selected) return
+    if (!project && !conversation && !list.length) {
+      if (page === 'chat') setPage('projects')
+      return
+    }
+    const next = list[0]?.id || ''
+    setProject(next)
+    setConversation('')
+    setChosen('')
+    setDraft('')
+    setPr(null)
+    setPrOpen(false)
+    setHistory(false)
+    pending.current = null
+    save({ project: next, conversation: null })
+    if (!next || (project && !['projects', 'settings', 'metrics', 'agents'].includes(page)))
+      setPage('projects')
+  }, [projects.data, project, metricScope.project])
   const agents = useQuery({
     queryKey: ['agents'],
     queryFn: () => api<Agent[]>('agents'),
@@ -516,6 +547,7 @@ function App({ prefs }: { prefs: any }) {
   const projectChats = (conversations.data || []).filter((c) => c.project === project)
   const cards = useQuery({
     queryKey: ['cards', project],
+    enabled: !!selected,
     queryFn: () => api<Card[]>('projects/' + project + '/tasks'),
     refetchInterval: conversation ? 20000 : 6000,
   })
@@ -523,7 +555,7 @@ function App({ prefs }: { prefs: any }) {
   const thread = useQuery({
     queryKey: ['thread', conversation],
     queryFn: () => api<Thread>('conversations/' + conversation),
-    enabled: !!conversation,
+    enabled: !!selected && !!conversation,
   })
   const data = thread.data
   const chat = useTranscript(conversation, page === 'chat', !!data)
@@ -679,7 +711,7 @@ function App({ prefs }: { prefs: any }) {
     })
   }
   useEffect(() => {
-    if (!conversation) return
+    if (!conversation || !selected) return
     const events = new EventSource('/api/conversations/' + conversation + '/events')
     events.onmessage = (e) => {
       const event = JSON.parse(e.data)
@@ -703,7 +735,7 @@ function App({ prefs }: { prefs: any }) {
       }
     }
     return () => events.close()
-  }, [conversation, project])
+  }, [conversation, project, selected?.id])
   useLayoutEffect(() => {
     if (jump && chat.focusRequest(jump)) setJump('')
   }, [jump, page, data])
@@ -729,7 +761,7 @@ function App({ prefs }: { prefs: any }) {
       onClick={() => select(p.id)}
     >
       <Glyph name={p.id} small />
-      {p.name}
+      <span className="truncate">{p.name}</span>
       {p.id === project && <i className="point" />}
     </button>
   ))
@@ -737,7 +769,25 @@ function App({ prefs }: { prefs: any }) {
   const activeCount = board.filter((x) => x.status === 'running').length
 
   function body(): ReactNode {
-    if (page === 'projects') return <Projects list={list} select={(p) => select(p.id)} />
+    if (!projects.data && page === 'chat') return <div className="page">Loading projects…</div>
+    if (page === 'metrics')
+      return (
+        <Metrics
+          projects={list}
+          scope={metricScope}
+          setScope={setMetricScope}
+          open={(key) => {
+            const target = key.split('~')[0]
+            if (target !== project) {
+              if (request && !window.confirm('Discard your current draft and open this assignment?')) return
+              select(target)
+            }
+            inspect(key)
+          }}
+        />
+      )
+    if (page === 'projects' || (projects.data && !selected && !['settings', 'agents'].includes(page)))
+      return <Projects list={list} select={select} />
     if (page === 'tasks') return <Board cards={board} select={inspect} />
     if (page === 'agents') return <Team project={project} agents={staff} cards={board} open={configure} />
     if (page === 'settings')
@@ -1032,9 +1082,9 @@ function App({ prefs }: { prefs: any }) {
   }
   return (
     <div className={'shell ' + (light ? 'light' : '')}>
-      {(left || right) && (
+      {(left || showActivity) && (
         <div
-          className={'scrim ' + (right ? 'for-right' : '')}
+          className={'scrim ' + (showActivity ? 'for-right' : '')}
           onClick={() => {
             if (window.innerWidth < 850) setLeft(false)
             setRight(false)
@@ -1051,7 +1101,7 @@ function App({ prefs }: { prefs: any }) {
             </span>
           </div>
           <div className="navscroll">
-            <Button className="new" onClick={() => select(project)}>
+            <Button className="new" disabled={!selected} onClick={() => select(project)}>
               <Plus size={17} /> New request
             </Button>
             {nav.map(([id, title, Icon]) => (
@@ -1110,26 +1160,41 @@ function App({ prefs }: { prefs: any }) {
       <main>
         <header>
           {!left && <Tool icon={PanelLeft} title="Show sidebar" click={() => setLeft(true)} />}
-          <div className="relative">
-            <button className="project-title" onClick={() => setPicker(!picker)}>
-              <FolderGit2 size={17} />
-              {selected?.name || project}
-              <ChevronDown size={14} />
-            </button>
-            {picker && <div className="picker">{projectItems}</div>}
-          </div>
-          <span className="divider">/</span>
-          <span className="branch">
-            <GitBranch size={14} />
-            {detail?.comparison && (page === 'chat' || page === 'changes')
-              ? 'PR #' +
-                detail.comparison.prId +
-                ' · ' +
-                detail.comparison.source +
-                ' → ' +
-                detail.comparison.destination
-              : selected?.branch}
-          </span>
+          {page === 'metrics' ? (
+            <span className="flex items-center gap-2">
+              <ChartNoAxesCombined size={17} className="text-accent" />
+              Metrics <span className="divider">/</span>{' '}
+              {list.find((p) => p.id === metricScope.project)?.name || 'All projects'}
+            </span>
+          ) : (
+            <>
+              <div className="relative">
+                <button
+                  className="project-title"
+                  onClick={() => (list.length ? setPicker(!picker) : go('projects'))}
+                >
+                  <FolderGit2 size={17} />
+                  <span className="truncate max-w-[min(30vw,240px)]">
+                    {selected?.name || project || 'Projects'}
+                  </span>
+                  <ChevronDown size={14} />
+                </button>
+                {picker && <div className="picker">{projectItems}</div>}
+              </div>
+              <span className="divider">/</span>
+              <span className="branch">
+                <GitBranch size={14} />
+                {detail?.comparison && (page === 'chat' || page === 'changes')
+                  ? 'PR #' +
+                    detail.comparison.prId +
+                    ' · ' +
+                    detail.comparison.source +
+                    ' → ' +
+                    detail.comparison.destination
+                  : selected?.branch}
+              </span>
+            </>
+          )}
           <div className="ml-auto flex gap-1">
             {page === 'chat' && !!data?.messages.length && (
               <Button
@@ -1181,7 +1246,9 @@ function App({ prefs }: { prefs: any }) {
               }}
             />
             <Tool icon={History} title="Conversation history" click={openHistory} />
-            <Tool icon={PanelRight} title="Toggle agent activity" click={() => setRight(!right)} />
+            {page !== 'metrics' && (
+              <Tool icon={PanelRight} title="Toggle agent activity" click={() => setRight(!right)} />
+            )}
           </div>
         </header>
         {issue && (
@@ -1200,7 +1267,7 @@ function App({ prefs }: { prefs: any }) {
         )}
         <div className={'surface ' + (page === 'chat' ? 'is-chat' : '')}>{body()}</div>
       </main>
-      {right && (
+      {showActivity && (
         <aside className="activity">
           <div className="activityhead">
             <Activity size={17} />
@@ -1286,7 +1353,7 @@ function App({ prefs }: { prefs: any }) {
         <PullRequests
           key={project}
           project={project}
-          name={selected?.name || project}
+          name={selected?.name || project || 'Projects'}
           current={pr?.id}
           close={() => setPrOpen(false)}
           local={() => choose(prompts[1][3])}

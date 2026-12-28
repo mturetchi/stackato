@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { fork } from 'node:child_process'
 import { configure, codex, selectModel } from '../../scripts/models.mjs'
 import { EventEmitter } from 'node:events'
-import { home, mkdir, roles, source } from '../../scripts/core.mjs'
+import { home, mkdir, roles, source, readRegistry } from '../../scripts/core.mjs'
 import { plan, project } from '../../packages/core/workspace.mjs'
 import { chooseReviewTarget, followsFindings, resolveReview, reviewUrl } from '../../scripts/review.mjs'
 import { reportedFinding } from '../../scripts/routing.mjs'
@@ -72,6 +72,8 @@ export class Workspace {
       CREATE INDEX IF NOT EXISTS conversation_requests ON requests(conversation,at);
       CREATE TABLE IF NOT EXISTS admissions(request TEXT PRIMARY KEY, admission TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS preferences(key TEXT PRIMARY KEY,value TEXT);
+      CREATE TABLE IF NOT EXISTS metric_ratings(
+        uid TEXT PRIMARY KEY, rating TEXT NOT NULL CHECK(rating IN ('correct','partial','incorrect')), updated INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS tests(role TEXT PRIMARY KEY,model TEXT,effort TEXT,verified INTEGER);
       CREATE TABLE IF NOT EXISTS logins(digest TEXT PRIMARY KEY,expires INTEGER);`)
     this.notifications = new NotificationCenter(this)
@@ -86,6 +88,7 @@ export class Workspace {
     return this.db.prepare(sql).run(...params)
   }
   conversations(removed = false) {
+    const activeProjects = readRegistry()
     return this.all(
       `SELECT c.id,c.title,c.project,c.updated,d.removed_at AS removedAt,
       EXISTS(SELECT 1 FROM requests WHERE conversation=c.id
@@ -96,10 +99,12 @@ export class Workspace {
       FROM conversations c LEFT JOIN removed_conversations d ON c.id=d.id
       WHERE (d.id IS NOT NULL)=? ORDER BY d.removed_at DESC,c.updated DESC,c.rowid DESC`,
       Number(removed),
-    ).map(({ busy, ...row }) => ({
-      ...row,
-      inProgress: !!busy || this.notifications.workingChats.has(row.id),
-    }))
+    )
+      .filter((c) => Object.hasOwn(activeProjects, c.project))
+      .map(({ busy, ...row }) => ({
+        ...row,
+        inProgress: !!busy || this.notifications.workingChats.has(row.id),
+      }))
   }
   conversation(id: string, includeRemoved = false) {
     const c = this.one(

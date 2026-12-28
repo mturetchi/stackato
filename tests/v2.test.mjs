@@ -1,3 +1,4 @@
+import { defaults } from '../projects/defaults.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {execFileSync,spawnSync} from 'node:child_process'
@@ -29,7 +30,7 @@ test('old and new commands preview safely on each project',t=>{
   const root=join(HOME,'.local/share/stackato')
   mkdir(root)
   const cli=join(source,'scripts/stackato.mjs')
-  const registered=json(join(source,'projects/catalog.json'))
+  const registered=defaults
   save(join(root,'projects.json'),Object.fromEntries(Object.entries(registered).map(([id,p])=>[id,{repo:source,brief:p.brief}])))
   for(const id of Object.keys(registered)){
     for(const action of [...Object.keys(flows),"task"]){

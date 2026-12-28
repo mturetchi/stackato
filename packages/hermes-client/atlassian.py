@@ -12,6 +12,7 @@ NAME = "stackato-atlassian-v2"
 PR = "getBitbucketRepoPullRequest"
 DIFF = PR + "Diff"
 COMMENT = "addBitbucketRepoPullRequestComment"
+COMMENTS = "listBitbucketRepoPullRequestComments"
 PULL_REQUESTS = "listBitbucketRepoPullRequests"
 PR_FIELDS = ["id", "state", "title", "summary.raw", "links.html.href",
              "source.branch.name", "destination.branch.name",
@@ -71,9 +72,67 @@ async def open_pull_requests(session, tools, query):
     raise Unavailable("Listing Bitbucket pull requests is unavailable. Paste a PR link in the request.")
 
 
-async def run(session, target, comment=None, listing=None, verify=None, metadata_only=False):
+async def discussion(session, tools, target):
+    # Only follow numbered pages of the original PR. Never dereference a returned URL.
+    direct = COMMENTS in tools
+    if not direct:
+        if not {"discover", "executeRead"} <= tools:
+            raise Unavailable("Comment listing unavailable.")
+        found = await call(session, "discover", {"query": "list Bitbucket pull request comments"})
+        if not any(op["name"] == COMMENTS and op["executeTool"] == "executeRead" for op in found["results"]):
+            raise Unavailable("Comment listing unavailable.")
+    fields = ["values.id", "values.parent.id", "values.user.display_name", "values.content.raw",
+              "values.created_on", "values.updated_on", "values.resolution", "values.deleted",
+              "values.inline.path", "values.inline.to", "values.inline.from", "values.inline.outdated",
+              "values.pullrequest.id", "page", "pagelen", "size", "next"]
+    comments = []
+    seen = set()
+    total = None
+    budget = 512 * 1024
+    for page in range(1, 101):
+        inputs = {**target, "page": page, "pagelen": 25}
+        result = (await call(session, COMMENTS, inputs) if direct else
+                  await call(session, "executeRead", {"name": COMMENTS, "inputs": inputs, "responseFields": fields}))
+        values = result.get("values")
+        if (not isinstance(values, list) or result.get("page") != page
+                or type(result.get("size")) is not int or result["size"] < 0
+                or (total is not None and total != result["size"])):
+            raise Unavailable("Incomplete comment pagination.")
+        total = result["size"]
+        for row in values:
+            cid = row["id"]
+            parent = (row.get("parent") or {}).get("id")
+            if (type(cid) is not int or cid <= 0 or cid in seen
+                    or (parent is not None and (type(parent) is not int or parent <= 0))
+                    or (row.get("pullrequest") or {}).get("id", target["prId"]) != target["prId"]):
+                raise Unavailable("Unexpected comment identity.")
+            seen.add(cid)
+            deleted = row.get("deleted") is True
+            raw = "" if deleted else (row.get("content") or {}).get("raw")
+            if not isinstance(raw, str):
+                raise Unavailable("Comment text missing.")
+            inline = row.get("inline") or {}
+            item = {"id": cid, "parent": parent, "deleted": deleted, "resolved": row.get("resolution") is not None,
+                    "author": "" if deleted else (row.get("user") or {}).get("display_name", ""),
+                    "created": row.get("created_on"), "updated": row.get("updated_on"),
+                    "inline": {k: inline[k] for k in ("path", "to", "from", "outdated") if k in inline},
+                    "text": raw}
+            budget -= len(json.dumps(item))
+            if budget < 0:
+                raise Unavailable("Comment context too large.")
+            comments.append(item)
+        if len(comments) == total and not result.get("next"):
+            return {"comments": comments}
+        if not values or len(comments) >= total:
+            break
+    raise Unavailable("Incomplete comment list.")
+
+
+async def run(session, target, comment=None, listing=None, verify=None, metadata_only=False, comments_only=False):
     await session.initialize()
     tools = {tool.name for tool in (await session.list_tools()).tools}
+    if comments_only:
+        return await discussion(session, tools, target)
     if listing is not None:
         return await open_pull_requests(session, tools, listing)
     # Bitbucket reads are scoped by workspace and repository. A valid Bitbucket
@@ -121,7 +180,11 @@ async def run(session, target, comment=None, listing=None, verify=None, metadata
     if comment is not None:
         anchor = comment.get("anchor") or {}
         path, line = anchor.get("path"), anchor.get("line")
-        if (not isinstance(path, str) or not path.strip() or any(p in ("", ".", "..") for p in path.split("/"))
+        parent = anchor.get("parentCommentId")
+        if parent is not None:
+            if type(parent) is not int or parent < 1 or set(anchor) != {"parentCommentId"}:
+                return {"rejected": True}
+        elif (not isinstance(path, str) or not path.strip() or any(p in ("", ".", "..") for p in path.split("/"))
                 or ("line" in anchor and (type(line) is not int or line < 1))):
             return {"rejected": True}
         url = "https://bitbucket.org/{workspaceId}/{repoId}/pull-requests/{prId}".format(**target)
@@ -138,7 +201,11 @@ async def run(session, target, comment=None, listing=None, verify=None, metadata
             return {"rejected": True}
         if not await can_comment(session, tools):
             return {"rejected": True}
-        args = {**target, "content": comment["body"], "inlinePath": path}
+        args = {**target, "content": comment["body"]}
+        if parent is not None:
+            args["parentCommentId"] = parent
+        else:
+            args["inlinePath"] = path
         if line is not None:
             args["inlineToLine"] = line
         try:
@@ -146,10 +213,12 @@ async def run(session, target, comment=None, listing=None, verify=None, metadata
                 posted = await call(session, COMMENT, args)
             else:
                 posted = await call(session, "executeWrite", {"name": COMMENT, "inputs": args,
-                                    "responseFields": ["id", "inline.path", "inline.to"]})
+                                    "responseFields": ["id", "parent.id"] if parent else ["id", "inline.path", "inline.to"]})
         except Unavailable:
             # MCP explicitly rejected the call. A lost response is handled separately.
             return {"rejected": True}
+        if parent:
+            return {"commentId": posted["id"], "locationUnverified": (posted.get("parent") or {}).get("id") != parent}
         inline = posted.get("inline") or {}
         return {"commentId": posted["id"], "locationUnverified":
                 inline.get("path") != path or inline.get("to") != line}
@@ -168,7 +237,7 @@ async def authorize_in_tab(url):
 def transport_options(action):
     # A 4 MiB patch can appear as both text and structured content, with JSON
     # escaping. Keep a finite transport cap on both review and pre-post reads.
-    return {"max_sse_event_size": 16 * 1024 * 1024} if action in ("review", "comment") else {}
+    return {"max_sse_event_size": 16 * 1024 * 1024} if action in ("review", "comment", "discussion") else {}
 
 
 async def main(action):
@@ -189,6 +258,8 @@ async def main(action):
         async with httpx2.AsyncClient(auth=auth, timeout=350 if login else 25) as client, \
                 streamable_http_client(ENDPOINT, http_client=client, **transport_options(action)) as streams, \
                 ClientSession(*streams[:2]) as session:
+            if action == "discussion":
+                return await run(session, json.loads(sys.argv[2]), comments_only=True)
             if action == "list":
                 return await run(session, None, listing=json.loads(sys.argv[2]))
             if login and len(sys.argv) > 2:

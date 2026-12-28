@@ -6,7 +6,8 @@ import { join } from 'node:path'
 const root = mkdtempSync(join(tmpdir(), 'delivery-'))
 process.env.HOME = root
 test.after(() => rmSync(root, { recursive: true, force: true }))
-const { git, save, registry, home } = await import('../scripts/core.mjs')
+const { setFixtureRepo } = await import('./project-fixture.mjs')
+const { git, save, home } = await import('../scripts/core.mjs')
 const { repository, sourceOrigin, pushApproved } = await import('../scripts/repository.mjs')
 const { initialize, refresh, file } = await import('../scripts/workflows.mjs')
 const { verify } = await import('../scripts/verification.mjs')
@@ -23,7 +24,7 @@ test('Post-review publication pins the reviewer, Git candidate, destination and 
   git(repo, 'config', 'user.email', 'test@example.org')
   git(repo, 'remote', 'add', 'origin', remote)
   const id = 'demo-foxtrot'
-  save(registry, { [id]: { repo } })
+  setFixtureRepo(id, repo)
   mkdirSync(join(repo, 'tests/sample'), { recursive: true })
   writeFileSync(
     join(repo, 'tests/sample/test_example.py'),
@@ -106,7 +107,7 @@ test('Fix findings commits to the PR branch in isolation and only advances its r
   const url = 'https://bitbucket.org/demo/app/pull-requests/78'
   mkdirSync(home, { recursive: true })
   mkdirSync(join(repo, 'tests/sample'), { recursive: true })
-  save(registry, { [id]: { repo } })
+  setFixtureRepo(id, repo)
   git(root, 'init', '--bare', '-q', remote)
   git(repo, 'init', '-q', '-b', source)
   git(repo, 'config', 'user.name', 'Test')
@@ -201,7 +202,7 @@ test('A single user finding follows only an open source or a verified merged des
   git(repo, 'config', 'user.name', 'Test')
   git(repo, 'config', 'user.email', 'test@example.org')
   git(repo, 'remote', 'add', 'origin', 'git@bitbucket.org:team/app.git')
-  save(registry, { [id]: { repo } })
+  setFixtureRepo(id, repo)
   const commit = () => {
     git(repo, 'commit', '-qm', 'example', '--allow-empty')
     return git(repo, 'rev-parse', 'HEAD')

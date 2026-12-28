@@ -11,10 +11,11 @@ test.after(() => rmSync(home, { recursive: true, force: true }))
 const { app } = await import('../apps/server/index.ts')
 const { Workspace } = await import('../apps/server/service.ts')
 const { ticket } = await import('../scripts/ui.mjs')
-const { roles, readRegistry, source, mkdir, save, registry, home: root } = await import('../scripts/core.mjs')
+const { setFixtureRepo } = await import('./project-fixture.mjs')
+const { roles, readRegistry, source, mkdir, save, home: root } = await import('../scripts/core.mjs')
 mkdir(root)
 save(
-  registry,
+  join(root, 'projects.json'),
   Object.fromEntries(
     ['demo-alpha', 'demo-bravo', 'demo-charlie', 'demo-delta', 'demo-echo', 'demo-foxtrot'].map((id) => [
       id,
@@ -58,10 +59,10 @@ async function fixture(t) {
   })
   assert.equal(first.statusCode, 200)
   const cookie = 'stackato=' + first.cookies[0].value
-  const call = async (path, payload, code = 200, override = {}) => {
+  const call = async (path, payload, code = 200, override = {}, method = payload ? 'POST' : 'GET') => {
     const r = await server.inject({
       url: '/api/' + path,
-      method: payload ? 'POST' : 'GET',
+      method,
       headers: { ...headers, cookie, ...override },
       payload,
     })
@@ -315,8 +316,8 @@ test('Re-review pins only the PR from the current conversation and reloads it th
   )
   git(repo, 'remote', 'add', 'origin', 'git@bitbucket.org:team/project.git')
   const project = 'demo-foxtrot'
-  save(registry, { ...original, [project]: { repo } })
-  t.after(() => save(registry, original))
+  setFixtureRepo(project, repo)
+  t.after(() => setFixtureRepo(project, original[project].repo))
   const conversation = randomUUID(),
     other = randomUUID()
   for (const id of [conversation, other]) await call('conversations', { id, project })
@@ -485,8 +486,8 @@ test('Review latest revision uses the original PR conversation and deduplicates 
   )
   git(repo, 'remote', 'add', 'origin', 'git@bitbucket.org:team/project.git')
   const project = 'demo-foxtrot'
-  save(registry, { ...original, [project]: { repo } })
-  t.after(() => save(registry, original))
+  setFixtureRepo(project, repo)
+  t.after(() => setFixtureRepo(project, original[project].repo))
   const conversation = randomUUID()
   await call('conversations', { id: conversation, project })
   const url = 'https://bitbucket.org/team/project/pull-requests/40'
@@ -1138,4 +1139,100 @@ test('Only a typed assignment generation can be stopped via the authenticated AP
   await call(url, { token: 'running:14' }, 403, { origin: 'https://example.org' })
   await call(url, { token: 'running:14' })
   assert.deepEqual(calls, [['stop', { key, token: 'running:14' }]])
+})
+
+test('metrics require a local session and only accept ratings for known finished results', async (t) => {
+  const { ws, call } = await fixture(t)
+  const task = '1'.repeat(64),
+    run = '2'.repeat(64),
+    pending = '3'.repeat(64)
+  ws.run = async (job) => {
+    assert.equal(job, 'metrics')
+    return {
+      at: Date.now(),
+      tasks: [
+        { uid: task, status: 'done', runs: [{ uid: run, end: 2000 }] },
+        { uid: pending, status: 'running', runs: [] },
+      ],
+      warnings: [],
+    }
+  }
+  await call('metrics', null, 401, { cookie: 'none' })
+  await call('metrics/ratings', { uid: task, rating: 'correct' }, 403, { origin: 'https://example.org' })
+  for (const uid of [pending, '0'.repeat(64)]) await call('metrics/ratings', { uid, rating: 'correct' }, 400)
+  await call('metrics/ratings', { uid: task, rating: 'approved' }, 400)
+  await call('metrics/ratings', { uid: task, rating: 'correct' })
+  await call('metrics/ratings', { uid: run, rating: 'partial' })
+  const read = async () => (await call('metrics')).tasks[0]
+  assert.equal((await read()).rating, 'correct')
+  assert.equal((await read()).runs[0].rating, 'partial')
+  await call('metrics/ratings', { uid: task, rating: 'incorrect' })
+  assert.equal((await read()).rating, 'incorrect')
+  await call('metrics/ratings', { uid: task, rating: null })
+  assert.equal((await read()).rating, undefined)
+  assert.equal((await read()).runs[0].rating, 'partial')
+})
+
+test('Project CRUD preserves history, refuses active work, stale edits and repository substitution', async (t) => {
+  const { call, ws } = await fixture(t)
+  const { saveProject } = await import('../scripts/project-store.mjs')
+  const { git } = await import('../scripts/core.mjs')
+  const id = 'sample-project'
+  const repo = join(home, 'Example folder')
+  mkdir(repo)
+  git(repo, 'init', '-q')
+  git(
+    repo,
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@example.org',
+    'commit',
+    '-qm',
+    'Test',
+    '--allow-empty',
+  )
+  const input = { name: 'Example', repo, brief: 'Read the docs.' }
+  const path = 'projects/' + id
+  const boards = []
+  ws.run = async (job, data) =>
+    saveProject(job === 'createProject' ? 'create' : 'restore', data, (key, known) =>
+      boards.push([key, known]),
+    )
+  await call('projects', { ...input, id, command: 'echo' }, 400)
+  await call('projects', { ...input, id, repo: 'relative' }, 400)
+  await call('projects', { ...input, id, repo: home }, 400)
+  await call('projects', { ...input, id }, 403, { origin: 'https://other.test' })
+  await call('projects', { ...input, id })
+  await call('projects', { ...input, id }, 400)
+  await call('projects', { ...input, id: 'another' }, 400)
+  const chat = randomUUID()
+  await call('conversations', { project: id, id: chat })
+  const edit = { ...input, name: 'New name', brief: 'Review the documentation.', revision: 1 }
+  await call(path, { ...edit, repo: source }, 400, {}, 'PUT')
+  await call(path, edit, 200, {}, 'PUT')
+  await call(path, edit, 400, {}, 'PUT')
+  const list = await call('projects')
+  assert.equal(list.find((p) => p.id === id).name, edit.name)
+  assert.equal(readRegistry()[id].brief, edit.brief)
+  const request = randomUUID()
+  ws.sql("INSERT INTO requests(id,conversation,active,stage,plan) VALUES(?,?,1,'chat','{}')", request, chat)
+  await call(path, { revision: 2 }, 400, {}, 'DELETE')
+  ws.sql('UPDATE requests SET active=0 WHERE id=?', request)
+  await call(path, { revision: 1 }, 400, {}, 'DELETE')
+  await call(path, { revision: 2 }, 200, {}, 'DELETE')
+  assert.equal(readRegistry()[id], undefined)
+  assert.equal((await call('conversations')).length, 0)
+  await call(path + '/tasks', null, 400)
+  await call('projects', { ...input, id }, 400)
+  assert.equal((await call('projects/deleted'))[0].revision, 3)
+  await call(path + '/restore', { revision: 2 }, 400)
+  await call(path + '/restore', { revision: 3 })
+  assert.deepEqual(boards, [
+    [id, false],
+    [id, true],
+  ])
+  assert.equal((await call('conversations'))[0].id, chat)
+  assert.equal(readRegistry()[id].revision, 4)
+  assert.equal(git(repo, 'log', '-1', '--format=%s'), 'Test')
 })

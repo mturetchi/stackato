@@ -2,11 +2,15 @@
 
 Talk to [The BMad Agent](docs/BMAD.md) in English or Romanian. Name one project and describe the outcome. Hermes runs the agents, maintains the board and schedules handoffs. Stackato binds work to that project and checks the evidence before delivery. [Release notes](docs/RELEASES.md) cover the upgrade and validation.
 
+Open [Metrics](docs/METRICS.md) for project and agent performance, verification, token consumption and local correctness ratings.
+
 Projects with a local quality policy use the [engineering quality pilot](docs/QUALITY.md). Follow each acceptance criterion, QA result and review decision in **Changes & review**.
 
 ## Start here
 
 Open **Stackato** from the Linux desktop or application menu. Choose **Set up agents**, sign in to OpenAI once for the team, and select a repository. Send a question or a task in English or Romanian. The [workspace guide](docs/UI.md) covers installation, permissions, review and recovery.
+
+Open **Projects → Add project** to register an existing local Git checkout. Use the pencil to edit a project or the trash icon to remove it from the workspace. [Project management](docs/UI.md#manage-projects) covers restoration and verification settings.
 
 ### Terminal entry points
 
@@ -176,7 +180,7 @@ The installer builds eight isolated [BMAD hosts](bmad/hosts.json) using the offi
 
 For shared ChatGPT subscription access, use **Settings → Sign in with OpenAI** or run `stackato login` once. The eight installed profiles inherit the default Hermes credential pool. Automatic adoption of the separate Codex app login is disabled in Stackato profiles. `stackato doctor` checks local configuration and credential presence. Use **Test connection** or **Compare Sol and Astra** to verify inference. See the [model guide](docs/MODELS.md) for override, quota and migration behavior.
 
-Local files are under `~/.local/share/stackato`. The private registry is `projects.json`, and task workspaces or in-place assignment directories are under `tasks/<project>/<run>/repo`. Hermes keeps profiles under `~/.hermes/profiles/stackato-*`. Keep this checkout available because the launcher and local worker use it at runtime.
+Local files are under `~/.local/share/stackato`. The CLI, agents and desktop app share the private SQLite registry `projects.db`. Stackato imports a legacy `projects.json` once on initialization and leaves the original file intact. Back up `projects.db` to preserve subsequent changes. Task workspaces or in-place assignment directories are under `tasks/<project>/<run>/repo`. Hermes keeps profiles under `~/.hermes/profiles/stackato-*`. Keep this checkout available because the launcher and local worker use it at runtime.
 
 ## Boundaries and verification
 

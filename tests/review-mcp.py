@@ -40,7 +40,7 @@ class Session:
     async def call_tool(self, name, args):
         if name=="discover":
             value={"results":[{"name":adapter[k],"executeTool":"executeRead" if k!="COMMENT" else "executeWrite"}
-                              for k in ("PR","DIFF","COMMENT","PULL_REQUESTS")]}
+                              for k in ("PR","DIFF","COMMENT","PULL_REQUESTS","COMMENTS")]}
         elif name=="executeRead" and args["name"]==adapter["PULL_REQUESTS"]:
             assert args["inputs"]==dict(workspaceId="team",repoId="example",state="OPEN",page=2,pagelen=25)
             assert "values.created_on" in args["responseFields"]
@@ -103,6 +103,43 @@ async def test():
     result = await run(session,target,{**comment,"anchor":{"path":"file.txt"}})
     assert not result["locationUnverified"]
     assert session.writes[-1]=={**target,"content":"Example","inlinePath":"file.txt"}
+
+    class Discussion(Session):
+        async def call_tool(self, name, args):
+            if name=="executeRead" and args["name"]==adapter["COMMENTS"]:
+                query=args["inputs"]
+                assert query==dict(**target,page=query["page"],pagelen=25)
+                assert "values.parent.id" in args["responseFields"]
+                n=query["page"]
+                row=({"id":11,"content":{"raw":"Concern"},"resolution":{"type":"comment_resolution"}}
+                     if n==1 else {"id":12,"parent":{"id":11},"content":{"raw":"Response"}})
+                return SimpleNamespace(structured_content={"data":{"page":n,"size":2,"values":[row]}})
+            if name=="executeWrite":
+                assert args["inputs"]=={**target,"content":"Example","parentCommentId":11}
+                assert "parent.id" in args["responseFields"]
+                self.writes.append(args["inputs"])
+                return SimpleNamespace(structured_content={"data":{"id":51,"parent":{"id":11}}})
+            return await super().call_tool(name,args)
+    discussion=Discussion()
+    rows=(await run(discussion,target,comments_only=True))["comments"]
+    assert len(rows)==2 and rows[0]["resolved"] and rows[1]["parent"]==11
+    for invalid in ({"parentCommentId":0},{"parentCommentId":True},{"parentCommentId":11,"path":"file.txt"}):
+        assert (await run(discussion,target,{**comment,"anchor":invalid}))["rejected"]
+    assert not discussion.writes
+    receipt=await run(discussion,target,{**comment,"anchor":{"parentCommentId":11}})
+    assert receipt=={"commentId":51,"locationUnverified":False}
+    assert len(discussion.writes)==1
+
+    class RepeatedPage(Discussion):
+        async def call_tool(self,name,args):
+            if name=="executeRead":
+                args["inputs"]["page"]=1
+            return await super().call_tool(name,args)
+    try:
+        await run(RepeatedPage(),target,comments_only=True)
+        raise AssertionError("Repeated page accepted")
+    except adapter["Unavailable"]:
+        pass
 
     class MissingLocation(Session):
         async def call_tool(self, name, args):

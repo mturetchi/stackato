@@ -4,7 +4,27 @@ import { ArrowUpRight, CheckCircle2, FileWarning, MessageSquareText, Send } from
 import { api, Button, Modal, pretty, Stamp, type Detail } from './ui'
 
 export function ReviewCoverage({ pr }: { pr: Detail['comparison'] }) {
-  if (!pr?.excluded?.length) return null
+  if (!pr) return null
+  const discussion = pr.discussion
+  return (
+    <>
+      {discussion &&
+        (discussion.available ? (
+          <p className="text-xs mt-2">
+            Bitbucket discussion · {discussion.count} comments · {discussion.threads.length} threads ·{' '}
+            {discussion.threads.filter((t) => t.resolved).length} resolved in Bitbucket
+          </p>
+        ) : (
+          <p className="warning mt-2">
+            Bitbucket discussion unavailable. Review coverage is partial. Approval and posting are disabled.
+          </p>
+        ))}
+      {!!pr.excluded?.length && <FileCoverage pr={pr} />}
+    </>
+  )
+}
+function FileCoverage({ pr }: { pr: NonNullable<Detail['comparison']> }) {
+  if (!pr.excluded?.length) return null
   return (
     <div className="warning mt-2 break-words">
       <strong>
@@ -50,7 +70,12 @@ export function ReviewReport({
   const pending = findings.filter((f) => f.eligible && f.anchor && !f.posted && !f.pending)
   const chosen = pending.filter((f) => selection?.includes(f.id))
   const canPost = !!pr && review.current && !detail.stale && complete && !detail.write
-  const approved = !pr?.excluded?.length && review.verdict === 'approve' && !!detail.approval && !detail.stale
+  const approved =
+    pr?.discussion?.available !== false &&
+    !pr?.excluded?.length &&
+    review.verdict === 'approve' &&
+    !!detail.approval &&
+    !detail.stale
   const title =
     detail.stale || status.data?.current === false
       ? 'Review out of date'
@@ -58,7 +83,7 @@ export function ReviewReport({
         ? 'Approved'
         : review.verdict === 'changes-required'
           ? 'Changes required'
-          : pr?.excluded?.length
+          : review.verdict === 'incomplete' || pr?.excluded?.length || pr?.discussion?.available === false
             ? 'Review incomplete'
             : 'Approval unverified'
   const source = (path: string) => {
@@ -164,6 +189,35 @@ export function ReviewReport({
         </span>
       </div>
       <ReviewCoverage pr={pr} />
+      {pr && !!review.discussion?.length && (
+        <div className="review-evidence">
+          <details>
+            <summary>Thread assessments · {review.discussion.length}</summary>
+            {review.discussion.map((row) => (
+              <div className="hand" key={row.threadId}>
+                <a href={pr.url + '#comment-' + row.threadId} target="_blank" rel="noreferrer">
+                  Thread #{row.threadId}
+                </a>
+                {' · '}
+                {row.deleted ? 'Deleted root' : row.resolved ? 'Resolved in Bitbucket' : 'Open in Bitbucket'}
+                {' · '}
+                <strong>Reviewer · {pretty(row.status)}</strong>
+                {row.decisionCommentId && (
+                  <>
+                    {' '}
+                    ·{' '}
+                    <a href={pr.url + '#comment-' + row.decisionCommentId} target="_blank" rel="noreferrer">
+                      Decision #{row.decisionCommentId}
+                    </a>
+                  </>
+                )}
+                {row.duplicateOf && <> · Duplicate of #{row.duplicateOf}</>}
+                <p>{row.evidence}</p>
+              </div>
+            ))}
+          </details>
+        </div>
+      )}
       {!!review.reassessment?.length && (
         <div className="review-evidence">
           <details open>
@@ -188,6 +242,12 @@ export function ReviewReport({
         <div className="review-toolbar">
           <span>
             <MessageSquareText size={15} />{' '}
+            {pr.discussion?.available && (
+              <>
+                {findings.filter((f) => !f.threadId).length} new · {findings.filter((f) => f.threadId).length}{' '}
+                existing ·{' '}
+              </>
+            )}
             {posted ? posted + ' of ' + findings.length + ' posted' : 'No comments posted by Stackato'}
           </span>
           {canPost && pending.length > 0 && (
@@ -196,7 +256,7 @@ export function ReviewReport({
               variant="secondary"
               onClick={() => {
                 setError('')
-                select(pending.map((f) => f.id))
+                select(pending.filter((f) => !f.threadId).map((f) => f.id))
                 void status.refetch()
               }}
             >
@@ -224,6 +284,15 @@ export function ReviewReport({
             {f.severity && <span className={'severity ' + f.severity}>{pretty(f.severity)}</span>}
           </div>
           <div className="finding-body">
+            {pr?.discussion?.available &&
+              (f.threadId ? (
+                <a href={pr.url + '#comment-' + f.threadId} target="_blank" rel="noreferrer">
+                  Existing thread #{f.threadId} ↗
+                </a>
+              ) : (
+                <strong>New finding</strong>
+              ))}
+            {pr?.discussion?.available && ' · '}
             {f.location && source(f.location)}
             <p>{f.problem}</p>
             {f.fix && (
@@ -255,9 +324,16 @@ export function ReviewReport({
             )}
             {pr && review.current && !f.eligible && !f.posted && !f.pending && (
               <p className="warning">
-                {f.anchor
-                  ? 'Check the text before sharing this finding manually.'
-                  : 'No verified location in the PR. This finding will stay local.'}
+                {pr.discussion?.available === false
+                  ? 'Review the discussion before posting.'
+                  : f.duplicate
+                    ? 'This comment already exists on Bitbucket.'
+                    : f.threadId &&
+                        pr.discussion?.threads.some((t) => t.id === f.threadId && (t.deleted || t.resolved))
+                      ? 'This thread is resolved or deleted. The finding stays local.'
+                      : f.anchor
+                        ? 'Check the text before sharing this finding manually.'
+                        : 'No verified location in the PR. This finding will stay local.'}
               </p>
             )}
           </div>
@@ -310,6 +386,11 @@ export function ReviewReport({
             </b>{' '}
             at <code>{detail.head.slice(0, 8)}</code>. The PR approval status stays unchanged.
           </p>
+          {pending.some((f) => f.threadId) && (
+            <p className="text-sm mt-2">
+              Replies are unchecked by default. Select each thread you want to update.
+            </p>
+          )}
           <div className="comment-list">
             {pending.map((f) => (
               <label key={f.id} className="comment-preview">
@@ -323,9 +404,11 @@ export function ReviewReport({
                 />
                 <span>
                   <b>
-                    {f.anchor?.line
-                      ? 'Inline · ' + f.anchor.path + ':' + f.anchor.line
-                      : 'File · ' + f.anchor?.path}
+                    {f.anchor && 'parentCommentId' in f.anchor
+                      ? 'Reply to thread #' + f.anchor.parentCommentId
+                      : f.anchor?.line
+                        ? 'Inline · ' + f.anchor.path + ':' + f.anchor.line
+                        : 'File · ' + f.anchor?.path}
                   </b>
                   <span className="block whitespace-pre-wrap mt-2">{f.body}</span>
                 </span>

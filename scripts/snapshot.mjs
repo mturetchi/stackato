@@ -3,9 +3,7 @@ import { mkdirSync, rmSync, renameSync, existsSync, unlinkSync, writeFileSync } 
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
-import { git, tasks, mkdir, save, json, source } from './core.mjs'
-
-const catalog = json(join(source,'projects/catalog.json'))
+import { git, tasks, mkdir, save } from './core.mjs'
 
 // Export tracked files without sharing the original object database or remotes.
 const exclude = ['.env*','.mcp.json','nuget.config','.npmrc','.netrc','.gitmodules','.pypirc','.hermes/config.yaml',
@@ -27,7 +25,7 @@ function selections(id,repo,revision) {
   }
   return groups
 }
-// Only Stackato's project catalog can opt in. Read a regular blob at the exact
+// Only Delta Sample is allowed to opt in. Read a regular blob at the exact
 // revision, never a local override, symlink, directory or exported substitution.
 function exportRootEnv(repo,revision,target) {
   const entry=git(repo,'ls-tree','-z',revision,'--',':(literal).env')
@@ -53,7 +51,7 @@ function extract(id, repo, revision, target, temp, reviewRootEnv) {
 export function snapshot(id, repo, {base,working=false,write=false,nuget=false}={}, storage=tasks) {
   const head=resolveRevision(repo,'HEAD')
   const baseline=base ? resolveRevision(repo,base) : head
-  const reviewRootEnv=!write && !working && baseline!==head && catalog[id]?.reviewRootEnv===true &&
+  const reviewRootEnv=!write && !working && baseline!==head && id==='demo-delta' &&
     !!git(repo,'diff','--name-only','--no-renames',baseline,head,'--',':(literal).env')
   const parent=join(storage,id)
   mkdir(parent)

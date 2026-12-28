@@ -1,12 +1,12 @@
+import { defaults } from '../projects/defaults.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {join} from 'node:path'
-import {roles,profileFor,json,source} from '../scripts/core.mjs'
+import {roles,profileFor} from '../scripts/core.mjs'
 import {hostConfig,manifestFor,agentSkills} from '../scripts/agents.mjs'
 import {identify,intent} from '../scripts/routing.mjs'
 import {flows,selectSkills} from '../scripts/workflows.mjs'
 
-const catalog=json(join(source,'projects/catalog.json'))
+const catalog=defaults
 const projects=Object.fromEntries(Object.entries(catalog).map(([id,p])=>[id,{repo:'/repos/'+p.directory}]))
 test('native distributions own the plugin and package only selected skills',()=>{
   for(const role of roles){

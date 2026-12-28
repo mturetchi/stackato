@@ -1,3 +1,5 @@
+import {validateDiscussion} from '../packages/core/discussion.mjs'
+import {fileDigest} from './review.mjs'
 import { profiles, profileFor } from './core.mjs'
 import {modelFor,pinModel} from './models.mjs'
 import {reportFor,reviewHandoff,validateReassessment,validateCoverage} from '../packages/core/reports.mjs'
@@ -75,11 +77,15 @@ function transition(info,state,actor,name,args){
     safeText(evidence[key])
   }
   if(info.comparison){
-    validateCoverage(info.comparison,evidence.verdict)
+    validateCoverage(info.comparison,evidence.verdict,evidence.discussion)
     if(evidence.revision!==info.head||evidence.base!==info.baseline||evidence.comparison_sha256!==info.comparison.sha256||evidence.fingerprint!==state.fingerprint)
       throw Error('Use context revision, baseline, comparison.sha256 and fingerprint as revision, base, comparison_sha256 and fingerprint.')
     if(!Array.isArray(evidence.findings)||(evidence.verdict==='changes-required'&&!evidence.findings.length))
       throw Error('Include a findings array. Changes required needs at least one finding.')
+    const discussion=info.comparison.discussion
+    if(discussion?.count && fileDigest(join(info.workspace,discussion.path))!==discussion.fileHash)
+      throw Error('Bitbucket discussion snapshot changed. Request a fresh review.')
+    validateDiscussion(discussion,evidence)
     validateReassessment(info.previousReview,evidence)
     if(info.previousReview?.titles.length) for(const item of evidence.reassessment) safeText(item.evidence)
     for(const item of evidence.findings){
@@ -88,7 +94,7 @@ function transition(info,state,actor,name,args){
     }
   }
   delete state.pending
-  if(!info.write && (evidence.verdict==='changes-required'||(info.comparison?.excluded?.length&&evidence.verdict==='incomplete'))) return
+  if(!info.write && (evidence.verdict==='changes-required'||(info.comparison&&evidence.verdict==='incomplete'))) return
   if(evidence.verdict!=='approve') throw Error('Request changes or block missing evidence.')
   if(info.write&&(state.handoff?.card!==card||state.handoff.run===run||
       state.handoff.fingerprint!==state.fingerprint)) throw Error('Missing independent handoff for this candidate.')
@@ -142,6 +148,10 @@ function perform({id,root,actor,kind,name,args,rg}){
       quality:viewQuality(info,state,actor),
       restricted:state.restricted,corrections:state.corrections,
       authorizedRework:state.rework?.card===card?state.rework:undefined}
+    if(info.comparison?.discussion){
+      const {available,count,threads,path}=info.comparison.discussion
+      result.comparison={...info.comparison,discussion:{available,count,threads:threads.length,path}}
+    }
     if(role==='reviewer'&&info.comparison&&!info.write&&Object.values(state.results).some(r=>r.card===card&&r.run!==run))
       result.reviewResume='Read the prior findings in kanban_show on this card. Reuse evidence matching this comparison, rerun the registered checks and record limitations. Confirmed defects support changes-required even when checks fail. Never approve without fresh passing checks.'
     if(info.action==='onboard-project'&&role==='architect') result.discovery=onboard(id,info.head,true)

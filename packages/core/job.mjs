@@ -1,3 +1,4 @@
+import { collectMetrics } from './metrics.mjs'
 import { openPullRequests } from '../../scripts/review.mjs'
 import { postFinding, commentStatus } from './reports.mjs'
 import {
@@ -15,11 +16,13 @@ import {
   reportedSource,
 } from './workspace.mjs'
 import { memory, onboard } from '../../scripts/memory.mjs'
-import { git, readRegistry } from '../../scripts/core.mjs'
+import { git, readRegistry, changeProject } from '../../scripts/core.mjs'
 process.umask(0o077)
 process.once('message', ({ job, data }) => {
   try {
     const actions = {
+      createProject: () => changeProject('create', data),
+      restoreProject: () => changeProject('restore', data),
       agents: () => agents(data.sync === true),
       pullRequests: () => openPullRequests(project(data.id).repo, data.page),
       launch: () => launch(data),
@@ -29,6 +32,7 @@ process.once('message', ({ job, data }) => {
       resume: () => resumeCard(data),
       rework: () => authorizeRework(data),
       publish: () => publish(data),
+      metrics: () => collectMetrics(),
       quality: () => scorecard(data.id),
       details: () => details(data.key),
       comment: () => postFinding(details(data.key), data.finding),

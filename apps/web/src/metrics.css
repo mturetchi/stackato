@@ -1,0 +1,428 @@
+.metrics-page {
+  width: min(100%, 1320px);
+  margin: 0 auto;
+  padding: 30px clamp(18px, 3.2vw, 46px) 68px;
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+}
+.metrics-page h2 {
+  font-size: 16px;
+  margin: 0;
+}
+.metric-heading,
+.metric-filters,
+.metric-pair,
+.metric-tabs,
+.metric-grid > * > div,
+.metrics-page td button,
+.metric-share {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.metric-heading,
+.metric-filters {
+  flex-wrap: wrap;
+}
+.metric-heading,
+.metric-pair {
+  justify-content: space-between;
+}
+.metric-tabs {
+  background: var(--bar);
+  border: 1px solid var(--line);
+  padding: 3px;
+  border-radius: 9px;
+  gap: 2px;
+}
+.metric-tabs button {
+  font-size: 12px;
+  color: var(--muted);
+  border-radius: 6px;
+  padding: 5px 10px;
+  white-space: nowrap;
+}
+.metric-tabs button:hover {
+  color: var(--fg);
+}
+.metric-tabs button[aria-pressed='true'] {
+  background: var(--hover);
+  color: var(--accent);
+  box-shadow: 0 1px 3px #0001;
+}
+.metrics-page select {
+  width: auto;
+  font-size: 12px;
+  background: var(--bar);
+  padding: 8px 9px;
+}
+.metric-filters select {
+  flex: 1 1 128px;
+  min-width: 0;
+  height: 36px;
+}
+.metric-grid,
+.metric-facts,
+.metric-split {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.metric-panel,
+.metric-grid > * {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  text-align: left;
+  min-width: 0;
+  padding: 18px 20px;
+}
+.metric-grid > * {
+  padding: 16px 18px;
+}
+.metric-grid button:hover {
+  border-color: var(--accent);
+}
+.metric-grid > * > div {
+  font-size: 13px;
+  color: var(--soft);
+  font-weight: 500;
+}
+.metric-grid svg {
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+}
+.metric-grid > :nth-child(2) svg {
+  color: #80affc;
+}
+.metric-grid > :nth-child(3) svg {
+  color: #ad96fa;
+}
+.metric-grid > :nth-child(4) svg {
+  color: var(--warn);
+}
+.metric-grid strong {
+  display: block;
+  font-size: clamp(22px, 2.65cqw, 32px);
+  letter-spacing: -0.04em;
+  font-weight: 590;
+  margin: 7px 0 2px;
+}
+.metric-grid em {
+  font-style: normal;
+  font-size: 0.62em;
+  color: var(--dim);
+}
+.metric-grid small,
+.metric-caption,
+.metric-foot,
+.metric-panel details,
+.metrics-page .stamp {
+  font-size: 12px;
+  color: var(--muted);
+}
+.metric-split {
+  grid-template-columns: 1.55fr 1fr;
+}
+.metric-caption,
+.metric-panel details {
+  margin-top: 10px;
+}
+.metric-pair {
+  color: var(--soft);
+  font-size: 13px;
+  margin-top: 12px;
+}
+.metrics-page b,
+.metric-caption strong {
+  font-weight: 560;
+  color: var(--fg);
+}
+.metric-track {
+  height: 6px;
+  background: var(--edge);
+  border-radius: 8px;
+  overflow: hidden;
+  margin: 8px 0 16px;
+}
+.metric-track i {
+  background: var(--accent);
+  display: block;
+  height: 100%;
+  border-radius: 8px;
+}
+.metric-foot {
+  margin-top: 14px;
+  line-height: 1.5;
+}
+.metric-bars {
+  height: 112px;
+  display: flex;
+  align-items: stretch;
+  margin: 16px 0 34px;
+  background: repeating-linear-gradient(
+    to top,
+    var(--line) 0px,
+    var(--line) 1px,
+    transparent 1px,
+    transparent 28px
+  );
+}
+.metric-bars > div {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: end;
+  justify-content: center;
+  position: relative;
+}
+.metric-bars > div:hover {
+  background: var(--hover);
+}
+.metric-bars i {
+  display: block;
+  width: 62%;
+  max-width: 46px;
+  border-radius: 5px 5px 0 0;
+  background: color-mix(in srgb, var(--accent) 55%, var(--wash));
+}
+.metric-bars .highlight i {
+  background: var(--accent);
+}
+.metric-bars small {
+  position: absolute;
+  bottom: -23px;
+  font-size: 11px;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.metric-bars > div:first-child small {
+  left: 0;
+}
+.metric-bars > div:last-child small {
+  right: 0;
+}
+.metric-scroll {
+  overflow-x: auto;
+  margin-top: 12px;
+}
+.metrics-page table {
+  width: 100%;
+  border-collapse: collapse;
+  white-space: nowrap;
+  text-align: right;
+  font-size: 13px;
+}
+.metrics-page th,
+.metrics-page td {
+  padding: 11px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.metrics-page th {
+  color: var(--muted);
+  font-weight: 470;
+  font-size: 12px;
+}
+.metrics-page tr > :first-child {
+  text-align: left;
+  padding-left: 0;
+}
+.metrics-page tr > :last-child {
+  padding-right: 0;
+}
+.metrics-page tbody tr:last-child td {
+  border-bottom: 0;
+}
+.metrics-page td button {
+  font-weight: 500;
+}
+.metrics-page td button:hover,
+.metrics-page tbody tr:hover td button {
+  color: var(--accent);
+}
+.metrics-page td button > svg {
+  color: var(--dim);
+}
+.metric-share {
+  justify-content: end;
+}
+.metric-share .metric-track {
+  width: 62px;
+  margin: 0;
+}
+.metric-warning {
+  color: var(--warn);
+  font-size: 13px;
+}
+.metric-facts {
+  margin-top: 18px;
+  color: var(--muted);
+  font-size: 12px;
+  row-gap: 18px;
+}
+.metric-facts b {
+  display: block;
+  font-size: 18px;
+  margin-top: 2px;
+}
+.metric-panel summary {
+  color: var(--accent);
+}
+.metric-panel details p {
+  margin-top: 8px;
+}
+@container (max-width:900px) {
+  .metric-grid,
+  .metric-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .metric-split {
+    grid-template-columns: 1fr;
+  }
+}
+@container (max-width:540px) {
+  .metric-panel,
+  .metric-grid > * {
+    padding: 13px;
+  }
+  .metric-tabs button {
+    padding: 5px 6px;
+  }
+  .metric-grid,
+  .metric-split {
+    gap: 9px;
+  }
+  .metric-grid > * > div,
+  .metric-grid small {
+    font-size: 11px;
+  }
+  .metric-grid svg {
+    display: none;
+  }
+  .metric-bars small {
+    font-size: 10px;
+  }
+  .metric-bars > div:nth-child(even):not(:last-child) small {
+    display: none;
+  }
+  .metric-bars > div:nth-last-child(2) small {
+    display: none;
+  }
+}
+
+.token-summary {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.token-summary b {
+  display: block;
+  font-size: clamp(14px, 1.6cqw, 18px);
+  font-weight: 550;
+  color: var(--fg);
+  margin-top: 4px;
+}
+.token-summary div:last-child b,
+.metrics-page .usage-link {
+  color: var(--accent);
+}
+.metrics-page .usage-link {
+  margin-left: auto;
+  text-decoration: underline dotted;
+  text-underline-offset: 4px;
+}
+.loop-watch {
+  margin-top: 14px;
+  border-top: 1px solid var(--edge);
+  padding-top: 12px;
+}
+.loop-watch h3,
+.loop-watch button {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.loop-watch h3,
+.metrics-page .usage-link.metric-warning,
+.usage-dialog .metric-warning {
+  color: var(--warn);
+}
+.loop-watch button {
+  padding: 7px 0;
+  width: 100%;
+  font-size: 13px;
+  justify-content: space-between;
+  text-align: left;
+}
+.loop-watch button span:last-child {
+  color: var(--accent);
+}
+.loop-watch button:hover span {
+  text-decoration: underline;
+}
+.modal:has(.usage-dialog) {
+  width: min(1060px, 94vw);
+  max-height: 88vh;
+}
+.usage-dialog {
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+}
+.usage-dialog p {
+  font-size: 13px;
+  margin: 10px 0;
+}
+.usage-dialog .token-summary {
+  padding: 14px;
+  background: var(--bar);
+  border-radius: 10px;
+}
+.usage-dialog table {
+  width: 100%;
+  text-align: right;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.usage-dialog th,
+.usage-dialog td {
+  padding: 8px 9px;
+  border-bottom: 1px solid var(--line);
+}
+.usage-dialog th {
+  color: var(--muted);
+  font-weight: 500;
+}
+.usage-dialog tr > :first-child {
+  text-align: left;
+}
+.usage-dialog .cycle-header {
+  background: var(--wash);
+  font-weight: 550;
+  color: var(--accent);
+}
+.usage-dialog .cycle-header small {
+  color: var(--soft);
+}
+.usage-dialog .cycle-header .metric-warning {
+  color: var(--warn);
+}
+@container (max-width:800px) {
+  .token-summary {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@container (max-width:420px) {
+  .token-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.modal:has(.usage-dialog) h2 {
+  margin: 0;
+}

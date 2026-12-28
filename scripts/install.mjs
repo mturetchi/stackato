@@ -1,3 +1,5 @@
+import { defaults } from '../projects/defaults.mjs'
+import { removedProjects } from './project-store.mjs'
 import { join, dirname } from 'node:path'
 import { homedir } from 'node:os'
 import {
@@ -19,7 +21,6 @@ import {
   profileFor,
   roles,
   hermes,
-  json,
   mkdir,
   register,
   readRegistry,
@@ -124,13 +125,16 @@ try {
   rmSync(prepared, { recursive: true, force: true })
 }
 const projects = readRegistry()
-for (const [id, entry] of Object.entries(json(join(source, 'projects/catalog.json')))) {
-  const path = join(dirname(source), entry.directory)
+const removed = new Set(removedProjects().map((p) => p.id))
+for (const [id, entry] of Object.entries(defaults)) {
+  if (removed.has(id)) continue
+  const path = projects[id]?.repo ?? join(dirname(source), entry.directory)
+  if (!projects[id] && Object.values(projects).some((p) => p.repo === path)) continue
   if (!existsSync(join(path, '.git'))) {
     console.log('No sibling checkout for', id)
     continue
   }
-  register(projects, id, path, entry.brief)
+  register(projects, id, path, projects[id] ? undefined : entry.brief)
   console.log('Registered', id)
 }
 if (!existsSync(launcher)) symlinkSync(target, launcher)

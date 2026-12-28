@@ -10,7 +10,6 @@ import {
   Check,
   ChevronRight,
   ExternalLink,
-  GitBranch,
   LoaderCircle,
   ScanSearch,
   ShieldAlert,
@@ -38,7 +37,6 @@ import {
   profiles,
   type Agent,
   type Card,
-  type Project,
   type Detail,
   type Login,
   type Fact,
@@ -526,33 +524,6 @@ export function Team({
             ))}
           </div>
         ))}
-    </div>
-  )
-}
-export function Projects({ list, select }: { list: Project[]; select: (p: Project) => void }) {
-  return (
-    <div className="page">
-      <h1>Projects</h1>
-      <p>Each repository has its own conversations, knowledge and Kanban board.</p>
-      {list.map((p) => (
-        <button className="box text-left w-full" key={p.id} onClick={() => select(p)}>
-          <div className="row">
-            <h3 className="flex items-center gap-2">
-              <Glyph name={p.id} />
-              {p.name}
-            </h3>
-            <span className="flex items-center gap-2 text-xs">
-              <GitBranch size={14} />
-              {p.branch}
-              <ChevronRight size={16} />
-            </span>
-          </div>
-          <p className="mt-3">{p.brief}</p>
-          <span className="block mt-3 text-xs text-muted">
-            {p.board ? 'Board connected' : 'Board missing'} · {p.head.slice(0, 10)}
-          </span>
-        </button>
-      ))}
     </div>
   )
 }

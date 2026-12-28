@@ -67,9 +67,103 @@ try {
   const amelia = page.locator('.page .box').filter({ has: page.locator('h3', { hasText: 'Amelia' }) })
   assert.equal(await page.locator('.page .box h3').count(), 7)
   assert.deepEqual(await amelia.locator('.tag').allTextContents(), ['bmad-agent-dev', 'bmad-code-review'])
+  const runJob = ws.run
+  const demo = {
+    uid: 'a'.repeat(64),
+    project: 'demo-echo',
+    workflow: 'review-change',
+    key: 'demo-echo~t_metrics',
+    start: Date.now() - 50000,
+    end: Date.now() - 1000,
+    status: 'done',
+    write: false,
+    approved: false,
+    delivered: false,
+    runs: [
+      {
+        uid: 'b'.repeat(64),
+        role: 'reviewer',
+        start: Date.now() - 30000,
+        end: Date.now() - 5000,
+        outcome: 'completed',
+        tokens: 1200,
+        card: 1,
+        inputTokens: 1100,
+        outputTokens: 100,
+        reasoningTokens: 15,
+        cacheRead: 8000,
+        cacheWrite: 200,
+      },
+    ],
+  }
+  ws.run = async (job, data) =>
+    job === 'metrics' ? { at: Date.now(), tasks: [structuredClone(demo)], warnings: [] } : runJob(job, data)
+  await button('Metrics').click()
+  await page.getByText('Results & ratings', { exact: true }).waitFor()
+  await page.screenshot({ path: '/tmp/stackato-metrics.png' })
+  await button('Token types').click()
+  const metricsTable = page
+    .locator('.metric-panel')
+    .filter({ has: page.getByRole('heading', { name: 'Breakdown', exact: true }) })
+  assert.match(await metricsTable.innerText(), /Cache writes/)
+  assert.match(await metricsTable.innerText(), /8,000/)
+  await button('Performance').click()
+  await page.getByLabel('Sort results').selectOption('cycles')
+  await button('Inspect cycles for demo-echo~t_metrics').click()
+  const usageDialog = page.getByRole('dialog')
+  await usageDialog.locator('.cycle-header').filter({ hasText: 'Cycle 1' }).waitFor()
+  assert.match(await usageDialog.innerText(), /1 cycle · 0 retries/)
+  await page.keyboard.press('Escape')
+  await page.getByLabel('Metrics project').selectOption('demo-echo')
+  await page.getByLabel('Metrics agent').selectOption('reviewer')
+  await page.getByRole('button', { name: 'Agent runs', exact: true }).waitFor()
+  assert.equal(
+    await page
+      .locator('.metric-panel')
+      .filter({ has: page.getByRole('heading', { name: 'Breakdown', exact: true }) })
+      .locator('tbody tr')
+      .count(),
+    1,
+  )
+  await page
+    .getByLabel(/^Inspect tokens for/)
+    .first()
+    .click()
+  await usageDialog.getByText('200', { exact: true }).waitFor()
+  await page.keyboard.press('Escape')
+  await page.getByLabel('Agent generation').selectOption('bmad')
+  await button('All time').click()
+  await page.getByLabel('Agent generation').selectOption('')
+  await page.getByLabel('Metrics project').selectOption('')
+  await page.getByLabel('Metrics agent').selectOption('')
+  const score = page.getByLabel(/^Rate /).first()
+  await score.selectOption('correct')
+  await page.getByText(/1 correct · 0 partial/).waitFor()
+  await button('Agent runs').click()
+  await page.getByLabel('Sort results').selectOption('tokens')
+  await score.selectOption('partial')
+  await page.waitForFunction(() => document.querySelector('select[aria-label^="Rate "]')?.value === 'partial')
+  await button('Tasks').last().click()
+  await page.getByLabel('Sort results').selectOption('recent')
+  assert.equal(await score.inputValue(), 'correct')
+  await button('Hide sidebar').click()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.locator('.surface').evaluate((el) => (el.scrollTop = 0))
+  assert.equal(await page.locator('.scrim').count(), 0)
+  await page.screenshot({ path: '/tmp/stackato-metrics-mobile.png' })
+  assert.ok(await page.locator('.surface').evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await page.setViewportSize({ width: 1366, height: 768 })
+  await button('Show sidebar').click()
+  ws.run = runJob
   await button('Explore projects').click()
-  await page.locator('button.box').last().waitFor()
-  assert.equal(await page.locator('button.box').count(), 6)
+  await button('Edit AlphaSample').waitFor()
+  await button('Add project').click()
+  await page.getByLabel('Project name').fill('Sample Project')
+  assert.equal(await page.getByLabel('Project ID').inputValue(), 'sample-project')
+  await button('Cancel').click()
+  await button('Edit AlphaSample').click()
+  assert.equal(await page.getByLabel('Project ID').isDisabled(), true)
+  await button('Cancel').click()
   await button('Chat').click()
   await button('Toggle theme').click()
   await page.locator('.light').waitFor()

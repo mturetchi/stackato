@@ -9,8 +9,10 @@ import { z } from 'zod'
 import { connection } from '../../packages/hermes-client/atlassian.mjs'
 import { bitbucketOrigin } from '../../scripts/review.mjs'
 import { Workspace, ui } from './service.ts'
-import { roles, source, mkdir } from '../../scripts/core.mjs'
+import { removedProjects, defaultBrief } from '../../scripts/project-store.mjs'
+import { roles, source, mkdir, changeProject } from '../../scripts/core.mjs'
 import { cards, projects, project } from '../../packages/core/workspace.mjs'
+import type { MetricSnapshot } from '../../packages/contracts/metrics.ts'
 import * as dto from '../../packages/contracts/index.ts'
 
 const hash = (token: string) => createHash('sha256').update(token).digest('hex')
@@ -77,6 +79,37 @@ export function app(workspace: Workspace, port = 41768) {
     }
   })
   api.get('/api/projects', async () => projects())
+  api.get('/api/projects/deleted', async () => removedProjects())
+  api.post('/api/projects', async (req) => {
+    const input = dto.projectCreate.parse(req.body)
+    return ws.run('createProject', { ...input, brief: input.brief || defaultBrief })
+  })
+  function requireIdle(id: string) {
+    if (
+      ws.one(
+        `SELECT 1 FROM requests r JOIN conversations c ON r.conversation=c.id
+      WHERE c.project=? AND (r.active=1 OR r.stage IN ('ready','launching','stopping'))`,
+        id,
+      ) ||
+      cards(id).some((c: dto.Card) => ['ready', 'review', 'running'].includes(c.status))
+    )
+      throw Error('This project has active work. Finish or stop it before changing the project.')
+  }
+  api.put('/api/projects/:id', async (req) => {
+    const { id } = params(req)
+    const input = dto.projectEdit.parse(req.body)
+    requireIdle(id)
+    return changeProject('edit', { ...input, id, brief: input.brief || defaultBrief })
+  })
+  api.delete('/api/projects/:id', async (req) => {
+    const { id } = params(req)
+    const input = dto.projectRevision.parse(req.body)
+    requireIdle(id)
+    return changeProject('remove', { ...input, id })
+  })
+  api.post('/api/projects/:id/restore', async (req) =>
+    ws.run('restoreProject', { ...dto.projectRevision.parse(req.body), id: params(req).id }),
+  )
   api.get('/api/notifications', async () => ws.notifications.feed())
   api.post('/api/notifications/read', async (req) => {
     const selection = dto.notificationRead.parse(req.body)
@@ -228,6 +261,43 @@ export function app(workspace: Workspace, port = 41768) {
     return ws.run('pullRequests', { id, page })
   })
   api.get('/api/projects/:id/tasks', async (req) => cards(params(req).id))
+  // Concurrent dashboard reads share one worker. Never cache ratings or authorize
+  // a score from a browser-supplied project path, role, or card number.
+  let reading: Promise<MetricSnapshot> | undefined
+  async function metrics(): Promise<MetricSnapshot> {
+    reading ??= ws.run('metrics', {}).finally(() => {
+      reading = undefined
+    })
+    return reading
+  }
+  api.get('/api/metrics', async () => {
+    const snapshot = await metrics()
+    const ratings = new Map(ws.all('SELECT uid, rating FROM metric_ratings').map((r) => [r.uid, r.rating]))
+    for (const task of snapshot.tasks) {
+      task.rating = ratings.get(task.uid)
+      for (const run of task.runs) run.rating = ratings.get(run.uid)
+    }
+    return snapshot
+  })
+  api.post('/api/metrics/ratings', async (req) => {
+    const { uid, rating } = z
+      .object({
+        uid: z.string().regex(/^[a-f0-9]{64}$/),
+        rating: z.enum(['correct', 'partial', 'incorrect']).nullable(),
+      })
+      .strict()
+      .parse(req.body)
+    const snapshot = await metrics()
+    if (
+      !snapshot.tasks.some(
+        (t) => (t.uid === uid && t.status === 'done') || t.runs.some((r) => r.uid === uid && r.end != null),
+      )
+    )
+      throw Error('Result unavailable. Refresh Metrics.')
+    if (rating === null) ws.sql('DELETE FROM metric_ratings WHERE uid=?', uid)
+    else ws.sql('INSERT OR REPLACE INTO metric_ratings VALUES(?,?,?)', uid, rating, Date.now())
+    return { ok: true }
+  })
   api.get('/api/projects/:id/quality', async (req) => {
     const { id } = params(req)
     project(id)

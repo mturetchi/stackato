@@ -163,9 +163,34 @@ export const answer = z
     text: z.string().trim().max(1200).default(''),
   })
   .strict()
-export type Project = {
+export const projectInput = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(1)
+      .max(100)
+      .regex(/^[^\x00-\x1f]+$/),
+    repo: z
+      .string()
+      .trim()
+      .max(4096)
+      .regex(/^\/[^\x00-\x1f]+$/),
+    brief: z.string().trim().max(8000),
+  })
+  .strict()
+export const projectRevision = z.object({ revision: z.number().int().positive() }).strict()
+export const projectCreate = projectInput.extend({ id: chat.shape.project })
+export const projectEdit = projectInput.extend(projectRevision.shape)
+export type DeletedProject = {
   id: string
   name: string
+  repo: string
+  revision: number
+  removedAt: number
+}
+export type Project = Omit<DeletedProject, 'removedAt'> & {
+  checks: string[]
   branch: string
   brief: string
   head: string
@@ -241,7 +266,9 @@ export type Finding = {
   problem: string
   fix: string
   related: string[]
-  anchor?: { path: string; line?: number }
+  threadId?: number
+  duplicate?: boolean
+  anchor?: { path: string; line?: number } | { parentCommentId: number }
   overview?: boolean
   locationUnverified?: boolean
   body: string
@@ -256,6 +283,16 @@ export type Review = {
   verdict: string
   current: boolean
   findings: Finding[]
+  discussion?: {
+    threadId: number
+    status: string
+    evidence: string
+    resolved: boolean
+    deleted: boolean
+    count: number
+    decisionCommentId?: number
+    duplicateOf?: number
+  }[]
   reassessment?: { title: string; status: string; evidence: string }[]
   checks: string[]
   limits: string[]
@@ -345,6 +382,11 @@ export type Detail = {
   preliminary?: Pick<Finding, 'title' | 'severity' | 'location' | 'problem' | 'fix'>[]
   review?: Review
   comparison?: {
+    discussion?: {
+      available: boolean
+      count: number
+      threads: { id: number; resolved: boolean; deleted: boolean }[]
+    }
     prId: number
     url: string
     source: string

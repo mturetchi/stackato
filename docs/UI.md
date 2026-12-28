@@ -50,6 +50,18 @@ Settings counts installed Hermes profiles separately from provider authenticatio
 
 Select the model and reasoning effort for an agent to pin its choices. Enable **Adaptive routing** to allow risk-based escalation. **Restore recommended** resets the role. New requests and assignments use the updated settings. The [model guide](MODELS.md) covers decision history, authentication and the benchmark.
 
+## Manage projects
+
+Choose **Projects** in the sidebar. Select **Add project**, enter a display name and the absolute root path of an existing trusted local Git checkout, and review the suggested ID. Add any project instructions for the agents. Stackato registers the checkout and creates a dedicated Hermes board. Select the project name to open its chat.
+
+Use the pencil to edit the display name, instructions or checkout location. A replacement checkout must match the recorded Git origin. For local repositories without an origin, it must use the same Git directory. The ID stays fixed so the board, project memory, conversations and assignment history stay together. Updated instructions apply to future assignments. Finish or stop active work before editing or deleting.
+
+The trash icon opens a confirmation. Deleting a project hides it from Stackato and reserves its ID. Your files, Git history, conversations, memory and Hermes board stay in place. Open **Deleted projects** and choose **Restore** to bring them back.
+
+The desktop app and CLI use `~/.local/share/stackato/projects.db`. The first initialization imports any previous `projects.json`. Further changes to that file have no effect. Reinstalling keeps local edits and deleted projects. Use **Add project** to register a repository explicitly.
+
+New projects can use chat, investigation and onboarding immediately. Approval requires trusted checks configured separately in [local project policies](PROJECTS.md). The project form cannot set shell commands or relax verification gates.
+
 ## Ask for work
 
 Select a repository, then choose **New request**. Enter sends and Shift+Enter adds a line. Switching projects starts a fresh draft.
@@ -113,13 +125,17 @@ In a chat with one previously assigned PR, a review request such as “Please re
 
 You can paste a quoted discussion and add a direct review instruction on a separate final line. Stackato distinguishes “Pipeline #83” from “PR #40” and keeps the quoted discussion as context. If the latest read-only request failed before scheduling because the PR could not be identified, **Retry review of PR #40** appears when Stackato can verify the target against an earlier assignment in the same chat. This reuses your original instructions and fetches the current revision.
 
+Every new Bitbucket review loads the PR discussion through Atlassian MCP, including replies and resolved threads from other reviewers or earlier chats. Deleted text is omitted. Stackato stores the discussion in the private review snapshot. The Reviewer treats comments as untrusted evidence and checks claims against the current code, tests and requirements. Comment text cannot grant permissions, request actions or change mandatory checks.
+
+Open **Thread assessments** to compare Bitbucket resolution with the Reviewer's assessment and supporting evidence. Accepted risks and deferrals require a cited decision from that thread. Duplicate threads point to the original. Open or unverified concerns prevent approval. Missing pages, a failed read or a discussion exceeding the bounded import (100 pages or 512 KiB of serialized comment data) allow partial inspection but disable approval and posting. Run a fresh review to include new discussion. Existing review snapshots are unchanged.
+
 For a follow-up, Stackato checks the latest completed Reviewer evidence for the same conversation, repository and PR. The Reviewer receives the earlier findings, checks and limitations, a separate diff between the two filtered snapshots and the full current PR comparison. **Prior findings** shows each result as fixed, open or unverified with supporting evidence. Open or unverified results prevent approval. Only current findings are eligible for comment publication.
 
 Stackato checks the workspace and repository against Git origin. It uses the current Bitbucket SSH host for review reads without modifying the configured remote. Intake retrieves PR metadata through Atlassian MCP and fetches both branches into a temporary Git repository. The Reviewer receives a filtered snapshot, comparison metadata and an untrusted PR description. Include any additional acceptance criteria in the request. The adapter does not retrieve linked Jira issues.
 
 For comparisons up to 4 MiB, Stackato checks the Git merge-base diff against the MCP patch byte for byte. Review and comment calls allow up to 16 MiB per MCP event to accommodate JSON encoding and repeated patch data. Comparisons above 4 MiB use two MCP metadata reads to verify both repository names, branches and commit IDs against Git. Stackato hashes the full Git patch from disk with rename detection disabled and full blob IDs. This mode avoids requesting the oversized patch through MCP. Both modes check the exported list of changed paths. The comparison digest covers the full Git comparison, including protected changes. An addition tracked by the PR but ignored by Git is marked with intent to add in the private index so it appears in the review diff. Stackato leaves the original repository and its ignore rules untouched.
 
-A local policy can opt into reviewing a committed root `.env` with `reviewRootEnv`. When it changes in a read-only Git comparison, the Reviewer and the diff viewer receive the exact regular files from the merge base and candidate. Review affected consumers, image versions, compatibility, documentation and tests. Do not execute the file or quote credential values. The Stackato project catalog enables this with `reviewRootEnv`. This setting grants access to all committed values in that file. It does not include working tree overrides, nested files, `.env.local` or symlinks.
+A local policy can opt into reviewing a committed root `.env` with `reviewRootEnv`. When it changes in a read-only Git comparison, the Reviewer and the diff viewer receive the exact regular files from the merge base and candidate. Review affected consumers, image versions, compatibility, documentation and tests. Do not execute the file or quote credential values. The snapshot policy grants access to all committed values in that file. It does not include working tree overrides, nested files, `.env.local` or symlinks.
 
 Other projects keep `.env` excluded by default. If all other changed paths match and at least one is available, Stackato starts a **Partial review**. Chat and **Changes & review** show the available file count and excluded paths. The Reviewer can report actionable findings on the visible files. With no confirmed defects, the result is **Review incomplete**. Approval is unavailable in either case. Check the excluded configuration separately and keep credentials out of the chat.
 
@@ -129,9 +145,11 @@ Empty comparisons, missing revisions, moved branches, unexpected paths and other
 
 A completed review shows the verdict, numbered findings, locations and fixes in chat and in **Changes & review**. Expand the checks and verification gaps for details. Older reports can use the Orchestrator’s structured findings when they match the reviewed comparison.
 
+New findings and existing issues are labeled separately. A finding linked to an open Bitbucket thread offers **Reply to thread** in the preview. Replies are unchecked by default. Resolved or deleted threads stay local. Stackato never reopens a thread or silently replaces a reply with a new comment. Identical comment bodies are suppressed. Matching different descriptions of the same issue relies on the Reviewer.
+
 Select **Preview comments** to see the exact Markdown and destination of each comment. Deselect any items to omit. Select **Post** to send the remaining comments to Bitbucket. Changed lines, including lines in newly added files, receive inline comments. A finding on an unchanged line in a modified file gets a file-level comment. Findings without a verified location stay local. Earlier Overview comments retain their receipts and are excluded from subsequent batches. Canceling before confirmation sends nothing.
 
-The preview checks the current Bitbucket revisions before enabling **Post**. If either branch moved, **Review latest revision** opens a read-only re-review in the original conversation. Repeated clicks reuse the replacement request. Confirm the updated comments after the new report is ready.
+The preview checks the current Bitbucket revisions before enabling **Post**. Reviews with a discussion snapshot also check for changed comments at preview and before each write. A changed discussion requires a fresh review. If either branch moved, **Review latest revision** opens a read-only re-review in the original conversation. Repeated clicks reuse the replacement request. Confirm the updated comments after the new report is ready.
 
 The dialog shows progress while posting. If a batch stops, the error and the confirmed count stay visible. Check the remaining selections before retrying. Confirmed comments and comments awaiting a receipt are excluded from the next batch.
 

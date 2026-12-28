@@ -146,12 +146,16 @@ export function Stamp({ at, label }: { at?: string | number; label?: string }) {
     </time>
   )
 }
-export async function api<T = any>(path: string, data?: unknown): Promise<T> {
+export async function api<T = any>(
+  path: string,
+  data?: unknown,
+  method: 'POST' | 'PUT' | 'DELETE' = 'POST',
+): Promise<T> {
   const r = await fetch(
     '/api/' + path,
     data === undefined
       ? {}
-      : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) },
+      : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) },
   )
   const result = await r.json()
   if (!r.ok) throw Error(result.error || 'Request failed.')

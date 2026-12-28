@@ -40,8 +40,18 @@ function parse(raw) {
   if (response.error) throw Error('Atlassian MCP · ' + response.error)
   return response
 }
-export const readPullRequest = (target, metadataOnly = false) =>
-  lookup(metadataOnly ? 'metadata' : 'review', target)
+export function readPullRequest(target, metadataOnly = false, withDiscussion = false) {
+  const pr = lookup(metadataOnly ? 'metadata' : 'review', target)
+  if (withDiscussion) {
+    try {
+      pr.comments = lookup('discussion', target).comments
+    } catch {
+      // A failed read must never look like an empty discussion.
+      pr.comments = null
+    }
+  }
+  return pr
+}
 export const listPullRequests = (target) => lookup('list', target)
 
 function lookup(action, target) {
@@ -50,7 +60,12 @@ function lookup(action, target) {
   try {
     output = execFileSync(python, [...args, action, JSON.stringify(target)], { ...options, stdio: 'pipe' })
   } catch (error) {
-    const operation = { list: 'PR list', metadata: 'PR metadata', review: 'PR diff' }[action]
+    const operation = {
+      list: 'PR list',
+      metadata: 'PR metadata',
+      review: 'PR diff',
+      discussion: 'PR comments',
+    }[action]
     if (error.code === 'ETIMEDOUT')
       throw Error(`Atlassian MCP · ${operation} timed out after 75 seconds. Retry the request.`)
     if (error.code === 'ENOBUFS')

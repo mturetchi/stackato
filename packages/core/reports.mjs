@@ -1,3 +1,4 @@
+import { discussionCurrent, duplicateBody, validateDiscussion } from './discussion.mjs'
 import { profileFor } from '../../scripts/core.mjs'
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
@@ -61,6 +62,7 @@ function normalize(item) {
   const severity = clean(item?.severity).toLowerCase()
   return {
     title: title || 'Review finding',
+    threadId: item?.threadId ?? undefined,
     location,
     problem,
     fix,
@@ -113,14 +115,16 @@ function fileAnchor(info, path) {
     return { path }
   }
 }
-export function validateCoverage(comparison, verdict) {
-  if (comparison?.excluded?.length) {
+export function validateCoverage(comparison, verdict, discussion) {
+  if (
+    comparison?.discussion?.available === false ||
+    comparison?.excluded?.length ||
+    (Array.isArray(discussion) && discussion.some((d) => d?.status === 'unverified'))
+  ) {
     if (!['incomplete', 'changes-required'].includes(verdict))
-      throw Error(
-        'Protected files were withheld. Use incomplete or changes-required. Approval is unavailable.',
-      )
+      throw Error('Review coverage is partial. Use incomplete or changes-required. Approval is unavailable.')
   } else if (verdict === 'incomplete') {
-    throw Error('Incomplete is reserved for a review with protected files withheld.')
+    throw Error('Incomplete is reserved for a review with missing files or discussion.')
   }
 }
 
@@ -167,12 +171,23 @@ export function buildReport(info, state, reviewer, report, dir = receipts) {
   const comparison = info.comparison
   const review = reviewer?.data
   if (!review || !['changes-required', 'approve', 'incomplete'].includes(review.verdict)) return
-  const partial = !!comparison?.excluded?.length
+  const discussion = comparison?.discussion
+  const partial = !!comparison?.excluded?.length || discussion?.available === false
+  let valid = true
+
   const final = report?.data
   const source = Array.isArray(review.findings) ? review : final
   const list = Array.isArray(source?.findings) ? source.findings : []
+  if (discussion) {
+    try {
+      validateDiscussion(discussion, { ...review, findings: list })
+    } catch {
+      valid = false
+    }
+  }
   const current =
     !!comparison &&
+    valid &&
     !info.write &&
     aligned(info, review) &&
     aligned(info, source) &&
@@ -183,9 +198,10 @@ export function buildReport(info, state, reviewer, report, dir = receipts) {
     .map(normalize)
     .filter((f) => f.problem)
     .map((f) => {
-      const pos = comparison && parseLocation(f.location)
+      const thread = discussion?.threads.find((t) => t.id === f.threadId)
+      const pos = comparison && !f.threadId && parseLocation(f.location)
       if (pos && !anchors.has(pos.path)) anchors.set(pos.path, fileAnchor(info, pos.path))
-      const anchor = pos && anchors.get(pos.path)?.(pos.line)
+      const anchor = thread ? { parentCommentId: thread.id } : pos && anchors.get(pos.path)?.(pos.line)
       const body = [
         '**' + f.title + '**',
         '`' + f.location + '` · ' + info.head.slice(0, 8),
@@ -202,8 +218,13 @@ export function buildReport(info, state, reviewer, report, dir = receipts) {
       const id = overview ? overviewId : inlineId
       const path = receiptFile(id, dir)
       const receipt = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null
+      const duplicate = duplicateBody(discussion, body)
       const eligible =
         current &&
+        discussion?.available !== false &&
+        !thread?.resolved &&
+        !thread?.deleted &&
+        !duplicate &&
         !!anchor &&
         !overview &&
         body.length <= 4000 &&
@@ -213,6 +234,7 @@ export function buildReport(info, state, reviewer, report, dir = receipts) {
         body,
         id,
         anchor,
+        duplicate,
         overview,
         eligible,
         posted: receipt?.commentId,
@@ -222,10 +244,23 @@ export function buildReport(info, state, reviewer, report, dir = receipts) {
       }
     })
   return {
-    verdict: partial && review.verdict === 'approve' ? 'incomplete' : review.verdict,
+    verdict: (partial || !valid) && review.verdict === 'approve' ? 'incomplete' : review.verdict,
     at: reviewer.at,
     reported: report?.at,
     findings,
+    discussion: discussion?.threads.map((thread) => {
+      const row = Array.isArray(review.discussion) && review.discussion.find((r) => r?.threadId === thread.id)
+      return {
+        threadId: thread.id,
+        resolved: thread.resolved,
+        deleted: thread.deleted,
+        count: thread.ids.length,
+        status: clean(row?.status) || 'unverified',
+        evidence: clean(row?.evidence),
+        decisionCommentId: row?.decisionCommentId,
+        duplicateOf: row?.duplicateOf,
+      }
+    }),
     reassessment: info.previousReview?.titles.map((title, i) => {
       const row = review.reassessment?.[i]
       return { title, status: clean(row?.status) || 'unverified', evidence: clean(row?.evidence) }
@@ -233,7 +268,12 @@ export function buildReport(info, state, reviewer, report, dir = receipts) {
     current,
     checks: lines(source?.checks ?? review.checks),
     limits: [
-      ...(partial ? ['Protected .env changes were excluded. Review them separately before approval.'] : []),
+      ...(discussion?.available === false
+        ? ['Bitbucket discussion unavailable. Repeat the review before approval or posting.']
+        : []),
+      ...(comparison?.excluded?.length
+        ? ['Protected .env changes were excluded. Review them separately before approval.']
+        : []),
       ...lines(source?.unverified ?? review.limitations),
     ],
     evidence: ['business', 'documentation', 'implementation', 'consumers']
@@ -246,7 +286,13 @@ export function reviewHandoff(report) {
   if (!report?.current) return
   return {
     verdict: report.verdict,
-    findings: report.findings.map(({ severity, title, location, problem, fix, related }) => ({
+    discussion: report.discussion?.map(({ threadId, status, decisionCommentId }) => ({
+      threadId,
+      status,
+      decisionCommentId,
+    })),
+    findings: report.findings.map(({ severity, title, location, problem, fix, related, threadId }) => ({
+      ...(threadId ? { threadId } : {}),
       severity,
       title,
       location,
@@ -377,7 +423,7 @@ export function refs(repo, comparison) {
 function checkRemote(detail, target, repo, read, tips, preview) {
   const c = detail.comparison
   const pinned = c.verification === 'mcp-revisions'
-  const pr = read(target, preview || pinned)
+  const pr = read(target, preview || pinned, !!c.discussion)
   const blocked = (message, canRefresh = false) => ({ current: false, message, canRefresh })
   if (pr.url !== c.url || pr.id !== c.prId || pr.state !== 'OPEN')
     return blocked('The PR changed or closed. Check Bitbucket before posting.')
@@ -397,6 +443,11 @@ function checkRemote(detail, target, repo, read, tips, preview) {
   } else if (digest(pr.diff) !== c.sha256) {
     return blocked('The PR diff changed. Review the latest revision before posting.', true)
   }
+  if (!discussionCurrent(c.discussion, pr.comments, detail.review.findings))
+    return blocked(
+      'Bitbucket discussion changed or is unavailable. Review the latest discussion before posting.',
+      true,
+    )
   return { current: true, message: '', canRefresh: false }
 }
 
@@ -454,6 +505,11 @@ export function postFinding(
   }
   if (existsSync(path)) return existing()
   if (!finding.anchor) throw Error('Posting paused. No verified inline location for this finding.')
+  if (finding.threadId != null || finding.anchor.parentCommentId != null) {
+    const thread = c.discussion?.threads.find((t) => t.id === finding.threadId)
+    if (!thread || thread.deleted || thread.resolved || finding.anchor.parentCommentId !== thread.id)
+      throw Error('No verified open Bitbucket thread for this reply.')
+  }
   const status = checkRemote(detail, target, repo, read, tips, false)
   if (!status.current) throw Error(status.message)
   // Reserve before sending. A lost write response must never cause an automatic duplicate.
@@ -471,7 +527,7 @@ export function postFinding(
     const receipt = send(target, finding.body, finding.anchor, c.sha256, revisions)
     if (receipt?.rejected) {
       unlinkSync(path)
-      throw Error('Bitbucket rejected the comment. Verify write access and the selected line.')
+      throw Error('Bitbucket rejected the comment. Verify write access and the selected location.')
     }
     if (!Number.isSafeInteger(receipt?.commentId) || receipt.commentId <= 0)
       throw Error('Comment not confirmed.')

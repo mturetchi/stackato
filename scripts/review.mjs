@@ -1,3 +1,4 @@
+import { captureDiscussion } from '../packages/core/discussion.mjs'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { join, dirname } from 'node:path'
@@ -188,10 +189,10 @@ export function reviewSnapshot(
   storage,
 ) {
   const url = reviewUrl(target)
-  function read(metadataOnly) {
+  function read(metadataOnly, withDiscussion = false) {
     let pr
     try {
-      pr = lookup(target, metadataOnly)
+      pr = lookup(target, metadataOnly, withDiscussion)
     } catch (e) {
       throw new ReviewError(e.message)
     }
@@ -261,7 +262,7 @@ export function reviewSnapshot(
     const large = bytes > inlineLimit
     if (large && !matchesRevisions(pr, target, head, destinationHead))
       throw new ReviewError('Large PR requires both repository names and commit IDs from Atlassian MCP.')
-    const confirmed = read(large)
+    const confirmed = read(large, true)
     if (
       confirmed.source !== pr.source ||
       confirmed.destination !== pr.destination ||
@@ -353,6 +354,7 @@ export function reviewSnapshot(
         source: pr.source,
         destination: pr.destination,
         destinationHead,
+        discussion: captureDiscussion(info.workspace, confirmed.comments),
         sha256,
         verification: large ? 'mcp-revisions' : 'mcp-diff',
         bytes: large ? bytes : Buffer.byteLength(confirmed.diff),

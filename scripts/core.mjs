@@ -1,14 +1,15 @@
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { renameSync, readFileSync, mkdirSync, writeFileSync, realpathSync, existsSync } from 'node:fs'
+import { renameSync, readFileSync, mkdirSync, writeFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { resolve, join, dirname } from 'node:path'
+import { projectHome, readRegistry, saveProject, validateProjectId } from './project-store.mjs'
 import { fileURLToPath } from 'node:url'
 
 export const source = dirname(dirname(fileURLToPath(import.meta.url)))
-export const home = join(homedir(), '.local/share/stackato')
+export { readRegistry }
+export const home = projectHome
 export const tasks = join(home, 'tasks')
-export const registry = join(home, 'projects.json')
 export const profiles = join(homedir(), '.hermes/profiles')
 import hosts from '../bmad/hosts.json' with {type:'json'}
 export const roles = Object.keys(hosts)
@@ -56,16 +57,21 @@ export function hermes(...args) {
   return execFileSync('hermes',['-p','default',...args], {env:runtimeEnv(), cwd:home,encoding:'utf8',maxBuffer:16*1024*1024}).trim()
 }
 export const kanban = (id,...args) => hermes('kanban','--board',board(id),...args)
-export function register(projects,id,path,brief) {
-  if (!/^[a-z][a-z0-9-]{0,38}$/.test(id) || ['xyz','unknown','constructor'].includes(id)) throw Error('Choose an unambiguous lowercase project ID.')
-  const repo = realpathSync(resolve(path))
-  if (git(repo,'rev-parse','--show-toplevel') !== repo) throw Error('Supply the repository root.')
-  if (Object.hasOwn(projects,id) && projects[id].repo !== repo) throw Error('Project ID already bound to another repository.')
+function ensureBoard(id, known) {
   const boards = JSON.parse(hermes('kanban','boards','list','--json'))
   if (!boards.some(b=>b.slug===board(id))) {
     hermes('kanban','boards','create',board(id),'--name','Stackato · '+id)
-  } else if (!Object.hasOwn(projects,id)) throw Error('Existing board has no local registration: '+board(id))
-  projects[id] = {repo, brief: brief ?? projects[id]?.brief ?? 'Inspect repository instructions and documented build/test commands before acting.'}
-  save(registry,projects)
+  } else if (!known) throw Error('Existing board has no local registration: '+board(id))
 }
-export function readRegistry() { return existsSync(registry) ? json(registry) : {} }
+export function changeProject(action, data) {
+  validateProjectId(data.id)
+  if (data.repo !== undefined) {
+    try { data = {...data,repo:realpathSync(resolve(data.repo))} }
+    catch { throw Error('Repository folder unavailable. Check the local path and permissions.') }
+  }
+  return saveProject(action, data, ensureBoard)
+}
+export function register(projects,id,path,brief) {
+  changeProject('register',{id,repo:path,brief})
+  projects[id]=readRegistry()[id]
+}

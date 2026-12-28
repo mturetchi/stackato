@@ -97,7 +97,8 @@ function workflow(project: string, cards: Card[], now: number, pr?: number): Sta
   const c = blocked || failed || stopped || interrupted
   if (!c) return idle
   // Stackato initially holds new root cards while pinning their model.
-  if (blocked && !c.stopped && !c.run && !c.block_kind && !c.failure && now - c.created_at * 1000 < 15000) return idle
+  if (blocked && !c.stopped && !c.run && !c.block_kind && !c.failure && now - c.created_at * 1000 < 15000)
+    return idle
   let kind: Notice['kind'] = 'blocked'
   if (c === blocked && c.stopped) kind = 'stopped'
   else if (c === blocked && c.block_kind === 'needs_input') kind = 'input'
@@ -166,6 +167,7 @@ export class NotificationCenter {
     ]
       .filter(Boolean)
       .join(' ')
+    const activeProjects = readRegistry()
     const items = this.ws
       .all(
         `SELECT * FROM notifications n WHERE NOT EXISTS
@@ -173,6 +175,7 @@ export class NotificationCenter {
         ORDER BY n.id DESC LIMIT 100`,
       )
       .map((r) => ({ ...JSON.parse(r.data), id: r.id, read: !!r.seen }))
+      .filter((n) => Object.hasOwn(activeProjects, n.project))
     return { items, unread: items.filter((n) => !n.read).length, desktop, warning: warning || undefined }
   }
   // Persist each transition and its inbox entry together before attempting OS
@@ -226,7 +229,9 @@ export class NotificationCenter {
       json_extract(plan,'$.fix.target.prId')) AS pr, d.id AS removed
       FROM requests r JOIN conversations c ON c.id=r.conversation
       LEFT JOIN removed_conversations d ON d.id=c.id ORDER BY r.rowid`)
+    const projects = readRegistry()
     for (const r of rows) {
+      if (!Object.hasOwn(projects, r.project)) continue
       if (r.card && r.pr) prs.set(r.card, r.pr)
       if (r.card && r.stage === 'assigned') owners.set(r.card, r.conversation)
       const confirm = r.stage === 'confirm' && !r.active
@@ -259,7 +264,7 @@ export class NotificationCenter {
       })
     }
     this.record('requests', states)
-    for (const id of Object.keys(readRegistry())) {
+    for (const id of Object.keys(projects)) {
       try {
         const groups = new Map<string, Card[]>()
         for (const card of read(id)) {

@@ -37,15 +37,9 @@ export function project(id) {
   return all[id]
 }
 const boardFile = (id) => join(homedir(), '.hermes/kanban/boards', board(id), 'kanban.db')
-const names = {
-  'demo-alpha': 'AlphaSample',
-  sampleCharlie: 'CharlieSample',
-  'demo-delta': 'Delta Sample',
-  'demo-echo': 'Echo Sample',
-}
 export function projects() {
-  return Object.entries(readRegistry()).map(([id, { repo, brief }]) => {
-    const data = { id, name: names[id] || id, brief, board: existsSync(boardFile(id)) }
+  return Object.entries(readRegistry()).map(([id, { repo, name, brief, revision }]) => {
+    const data = { id, name, repo, brief, revision, checks: required(id), board: existsSync(boardFile(id)) }
     try {
       return {
         ...data,
