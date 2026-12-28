@@ -1,3 +1,4 @@
+import { samplePolicies } from './samples.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -7,6 +8,7 @@ import { join } from 'node:path'
 // Keep the HTTP tests independent of the operator's profiles, boards and repositories.
 const home = mkdtempSync(join(tmpdir(), 'stackato-ui-home-'))
 process.env.HOME = home
+samplePolicies(home)
 test.after(() => rmSync(home, { recursive: true, force: true }))
 const { app } = await import('../apps/server/index.ts')
 const { Workspace } = await import('../apps/server/service.ts')

@@ -1,4 +1,4 @@
-import { defaults } from '../projects/defaults.mjs'
+import { defaults } from './samples.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {roles,profileFor} from '../scripts/core.mjs'
@@ -41,7 +41,7 @@ test('both languages resolve project names and distinguish authority from subjec
       }
     }
   }
-  for(const text of ['Sample','XYZ','demo-charlie and AlphaSample','demo-charlie-clone']) assert.throws(()=>identify(projects,text))
+  for(const text of ['Sample','XYZ','demo-charlie and alpha-sample','demo-charlie-clone']) assert.throws(()=>identify(projects,text))
 })
 test('examples, proposals, negations and push notifications do not authorize publication',()=>{
   const inspect=text=>intent('demo-alpha',projects['demo-alpha'],text)

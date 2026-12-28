@@ -1,4 +1,5 @@
-import { defaults } from '../projects/defaults.mjs'
+import './sample-home.mjs'
+import { defaults } from './samples.mjs'
 import { instructions } from '../scripts/agents.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'

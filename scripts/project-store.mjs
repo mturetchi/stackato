@@ -4,7 +4,6 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, chmodSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
-import { defaults } from '../projects/defaults.mjs'
 
 export const projectHome = join(homedir(), '.local/share/stackato')
 export const projectDatabase = join(projectHome, 'projects.db')
@@ -13,7 +12,7 @@ export const defaultBrief =
   'Inspect repository instructions and documented build/test commands before acting.'
 
 export function validateProjectId(id) {
-  if (!/^[a-z][a-z0-9-]{0,38}$/.test(id) || ['xyz', 'unknown', 'constructor'].includes(id))
+  if (!/^[a-z][a-z0-9-]{0,38}$/.test(id) || id === 'constructor')
     throw Error('Choose an unambiguous lowercase project ID.')
 }
 
@@ -40,7 +39,7 @@ function identity(repo) {
 function insert(db, id, { name, repo, brief }, fingerprint) {
   db.prepare('INSERT INTO projects(id,name,repo,brief,identity) VALUES(?,?,?,?,?)').run(
     id,
-    name || defaults[id]?.name || id,
+    name || id,
     repo,
     brief ?? defaultBrief,
     fingerprint,

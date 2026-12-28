@@ -66,16 +66,18 @@ export function teamReady(agents: Agent[], role: string) {
     .filter((profile) => teamRole(profile) === role)
     .every((profile) => agents.some((a) => a.role === profile && a.ready && a.auth))
 }
-const repos: Record<string, [LucideIcon, string]> = {
-  'demo-alpha': [Activity, '#56d9bd'],
-  sampleBravo: [ChartNoAxesCombined, '#ae93ff'],
-  sampleCharlie: [ScanFace, '#79acfc'],
-  'demo-delta': [MessagesSquare, '#f4b265'],
-  'demo-echo': [AudioLines, '#e881ae'],
-  'demo-foxtrot': [GitFork, '#90b8c9'],
-}
+const icons: [LucideIcon, string][] = [
+  [Activity, '#56d9bd'],
+  [ChartNoAxesCombined, '#ae93ff'],
+  [ScanFace, '#79acfc'],
+  [MessagesSquare, '#f4b265'],
+  [AudioLines, '#e881ae'],
+  [GitFork, '#90b8c9'],
+  [SquareTerminal, '#8196ee'],
+]
 export function Glyph({ name, small = false }: { name: string; small?: boolean }) {
-  const [Icon, color] = profiles[name] || repos[name] || [SquareTerminal, '#8196ee']
+  const [Icon, color] =
+    profiles[name] || icons[Array.from(name).reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) % icons.length, 0)]
   return (
     <span style={{ '--tint': color } as CSSProperties} className={'glyph ' + (small ? 'small' : '')}>
       <Icon size={small ? 15 : 17} strokeWidth={1.85} />

@@ -5,9 +5,9 @@ import re
 
 def pilot(src, repo, cli, worker):
     # Use this disposable checkout's known offline check for the synthetic task.
-    config = src / "projects/checks.json"
+    config = src.parent / ".local/share/stackato/project-policies.json"
     checks = json.loads(config.read_text())
-    checks["demo-echo"] = checks["demo-foxtrot"]
+    checks["demo-echo"] = dict(checks["demo-foxtrot"], quality={"version":1,"risks":[],"checks":{}})
     config.write_text(json.dumps(checks))
     cli("register", "demo-echo", str(repo))
     flow = cli("fix-bug", "demo-echo", "Repair the policy example", "--hold")

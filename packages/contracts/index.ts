@@ -190,6 +190,7 @@ export type DeletedProject = {
   removedAt: number
 }
 export type Project = Omit<DeletedProject, 'removedAt'> & {
+  quality?: boolean
   checks: string[]
   branch: string
   brief: string

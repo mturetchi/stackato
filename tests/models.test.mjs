@@ -1,3 +1,4 @@
+import './sample-home.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { roles } from '../scripts/core.mjs'
@@ -49,6 +50,7 @@ test('Routing considers workflow, locale, project, components, review and escala
     ['reviewer', 'review-change', 'Race condition', astra, 'max'],
     ['reviewer', 'review-change', 'Review documentation', astra, 'xhigh'],
     ['architect', 'diagnose', 'Concurrent deployment', astra, 'xhigh'],
+    ['orchestrator', 'chat', 'Repară eroarea de concurență', astra, 'xhigh'],
   ]
   for (const [role, workflow, request, model, effort] of decisions) {
     const selection = selectModel({ id: 'demo-alpha', workflow, request }, role, {

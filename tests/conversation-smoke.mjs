@@ -1,3 +1,4 @@
+import './sample-home.mjs'
 // Exercise the browser's SSE, refresh and consent paths without launching a real assignment.
 import { chromium } from 'playwright'
 import { createServer } from 'node:net'
@@ -261,7 +262,7 @@ try {
   ws.notifications.deliver = async () => {}
   ws.notifications.scan(() => [])
   await page.getByText('New request', { exact: true }).click()
-  await input.fill('Repară eroarea de căutare și fă push după review.')
+  await input.fill('Repară eroarea de concurență și fă push după review.')
   await input.press('Enter')
   await page.getByText('Streaming fixture', { exact: false }).waitFor()
   const spinner = page.locator('.sidebar .chat-spinner')

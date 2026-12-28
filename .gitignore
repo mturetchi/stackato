@@ -436,3 +436,21 @@ FodyWeavers.xsd
 /bmad/.agents/
 /bmad/_bmad*/
 /bmad/.restore-*/
+
+# Local Stackato data and exports
+.stackato/
+.hermes/
+project-policies.json
+projects.json
+projects/*.json
+projects/*.local.*
+*.db
+*.db-*
+*.sqlite*
+*.bundle
+*.jsonl
+.env.*
+/backups/
+/reports/
+/memory/
+/tasks/

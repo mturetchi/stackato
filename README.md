@@ -20,7 +20,7 @@ After [installation and sign-in](#installation-and-additional-repositories), ope
 hermes -p bmad
 ```
 
-Try “Investigate a slow search in example and report the business rule and the relevant tests.” For an implementation, explicitly ask for a fix or feature. The local chat tool `stackato_orchestrate` lists projects, previews the request, starts work without an existing card and reads assignment status. It uses the current Hermes user turn. Name the project again when requesting status and include the card ID. The tool accepts project IDs and unambiguous repository folder names.
+Try “Investigate a slow search in the example project and report the business rule and the relevant tests.” For an implementation, explicitly ask for a fix or feature. The local chat tool `stackato_orchestrate` lists projects, previews the request, starts work without an existing card and reads assignment status. It uses the current Hermes user turn. Name the project again when requesting status and include the card ID. The tool accepts project IDs and unambiguous repository folder names.
 
 The CLI reaches the same agent through an intake card. Start with a preview.
 
@@ -73,7 +73,7 @@ stackato push example CARD_ID
 
 ## Direct workflows
 
-Use a registered project ID from `stackato projects`. Start with `--preview` to inspect the route without creating a task. The following requests use the configured model on dispatch.
+Use a registered project ID from `stackato projects`. Start with `--preview` to inspect the route without creating a task. Replace `example` with your registered project ID.
 
 ```bash
 stackato onboard-project example
@@ -157,7 +157,7 @@ stackato dispatch example
 | `--hold` | Create a blocked Kanban card. No inference until the card is released. |
 | `--preview` | Show routing and resolved revisions without preparing a workspace or submitting a card. |
 
-Offline snapshot mode uses Git archive and a private Git index as a comparison baseline. It has no Git history, remotes, or write access to the original index. Submodule contents, Git LFS downloads, ignored dependencies and local environment setup may be absent. The exporter excludes common credential filenames including .env files, private keys, NuGet configuration and local MCP settings. Explicit local policies can include selected sources. Filename filtering cannot detect secrets embedded in other tracked files. Review sensitive repositories before dispatch.
+Offline snapshot mode uses Git archive and a private Git index as a comparison baseline. It has no Git history, remotes, or write access to the original index. Submodule contents, Git LFS downloads, ignored dependencies and local environment setup may be absent. The exporter excludes common credential filenames including .env files, private keys, NuGet configuration and local MCP settings. Trusted local policies can permit selected source files in excluded directories. Filename filtering cannot detect secrets embedded in other tracked files. Review sensitive repositories before dispatch.
 
 ## Installation and additional repositories
 

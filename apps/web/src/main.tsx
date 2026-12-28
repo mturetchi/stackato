@@ -789,7 +789,16 @@ function App({ prefs }: { prefs: any }) {
     if (page === 'projects' || (projects.data && !selected && !['settings', 'agents'].includes(page)))
       return <Projects list={list} select={select} />
     if (page === 'tasks') return <Board cards={board} select={inspect} />
-    if (page === 'agents') return <Team project={project} agents={staff} cards={board} open={configure} />
+    if (page === 'agents')
+      return (
+        <Team
+          project={project}
+          qualityName={selected?.quality ? selected.name : undefined}
+          agents={staff}
+          cards={board}
+          open={configure}
+        />
+      )
     if (page === 'settings')
       return (
         <Settings

@@ -78,7 +78,7 @@ function criteria(info, q) {
       r.criteria.map((rule, i) => ({
         id: r.name + (i + 1),
         rule,
-        source: 'Echo Sample risk policy',
+        source: 'Local project risk policy',
         probe: 'Use a disposable counterexample and compare against the base revision.',
       })),
     ),

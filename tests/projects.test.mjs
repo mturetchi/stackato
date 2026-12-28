@@ -31,3 +31,31 @@ test('SQLite migration rolls back invalid input and never reimports after a rest
   saveProject('restore', { id: 'example', revision: 2 }, () => {})
   assert.equal(cli(), 'example ' + source)
 })
+
+test('an empty install never picks up sibling projects or checkout policies', () => {
+  const home = mkdtempSync(join(tmpdir(), 'stackato-empty-'))
+  try {
+    const run = (code) =>
+      execFileSync(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          "import {projectPolicy} from './scripts/project-policy.mjs';import {readRegistry} from './scripts/project-store.mjs';" +
+            code,
+        ],
+        { encoding: 'utf8', env: { ...process.env, HOME: home }, stdio: 'pipe' },
+      )
+    assert.deepEqual(
+      JSON.parse(run("console.log(JSON.stringify([readRegistry(),projectPolicy('example')]))")),
+      [{}, {}],
+    )
+    const config = join(home, '.local/share/stackato/project-policies.json')
+    writeFileSync(config, JSON.stringify({ example: { sensitive: true } }), { mode: 0o600 })
+    assert.equal(run("console.log(projectPolicy('example').sensitive)").trim(), 'true')
+    execFileSync('chmod', ['644', config])
+    assert.throws(() => run(''), /owner-only/)
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})

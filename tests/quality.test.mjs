@@ -1,3 +1,4 @@
+import './sample-home.mjs'
 import { createHash } from 'node:crypto'
 import test from 'node:test'
 import assert from 'node:assert/strict'

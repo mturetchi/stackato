@@ -103,7 +103,7 @@ export function QualityPanel({ quality: q, stale }: { quality: Quality; stale: b
 
 const number = (n: number | null) => (n == null ? '—' : n.toLocaleString('en-US'))
 const rate = (n: number, base: number) => (base ? Math.round((n / base) * 100) + '%' : '—')
-export function QualityDashboard({ project }: { project: string }) {
+export function QualityDashboard({ project, name }: { project: string; name: string }) {
   const { data: d, isError } = useQuery({
     queryKey: ['quality', project],
     queryFn: () => api<QualityStats>('projects/' + project + '/quality'),
@@ -123,7 +123,7 @@ export function QualityDashboard({ project }: { project: string }) {
   return (
     <section className="box quality">
       <div className="row">
-        <h3>Echo Sample · Engineering quality</h3>
+        <h3>{name} · Engineering quality</h3>
         <span className="tag">Pilot</span>
       </div>
       <p>

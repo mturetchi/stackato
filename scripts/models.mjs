@@ -1,3 +1,4 @@
+import { projectPolicy } from './project-policy.mjs'
 import { profileFor } from './core.mjs'
 import { join } from 'node:path'
 import { existsSync } from 'node:fs'
@@ -69,14 +70,14 @@ export function selectModel(info, role, settings = effective(role), escalation =
     .normalize('NFD')
     .replace(/\p{M}/gu, '')
   const concurrency =
-    /concurr|race condition|locking|deadlock|thread.safe|retry|idempoten|out.of.order|paralel|simultan/.test(
+    /concurr|concuren|race condition|locking|deadlock|thread.safe|retry|idempoten|out.of.order|paralel|simultan/.test(
       text,
     )
   const sensitive =
     /auth|identity|payment|price|quote|trading|financial|permission|credential|acces|plata|preturi|securit|token|factur/.test(
       text,
     ) ||
-    (['demo-alpha', 'sampleBravo', 'sampleCharlie'].includes(info.id) &&
+    (projectPolicy(info.id).sensitive &&
       /business|alert|regul|policy|threshold|confirm|login|user|session|conturi|roluri/.test(text))
   const complex =
     concurrency ||

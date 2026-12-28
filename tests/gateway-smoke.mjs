@@ -1,6 +1,6 @@
 // Optional. Run against an installed gateway. The model fixture listens on a
 // random loopback port and the turn uses an explicit synthetic credential.
-import { profileFor } from '../scripts/core.mjs'
+import { profileFor, readRegistry } from '../scripts/core.mjs'
 import { createServer } from 'node:http'
 import { execFileSync, spawn } from 'node:child_process'
 import { join } from 'node:path'
@@ -116,14 +116,16 @@ asyncio.run(create())
 try {
   const session = await fixtureSession('orchestrator')
   const input = crypto.randomUUID()
-  const text = 'demo-alpha: Synthetic connection check. List projects and reply with STACKATO_OK.'
+  const [project, ...other] = Object.keys(readRegistry())
+  assert.ok(project, 'Register a test project first.')
+  const text = project + ': Synthetic connection check. List projects and reply with STACKATO_OK.'
   const ws = new Workspace()
   const id = crypto.randomUUID()
   ws.sql(
     'INSERT INTO conversations VALUES(?,?,?,?,?)',
     id,
     session,
-    'demo-alpha',
+    project,
     'Gateway fixture',
     Date.now(),
   )
@@ -148,8 +150,8 @@ try {
     assert.deepEqual(tools, ['stackato_orchestrate'])
     assert.ok(events.includes('activity') && events.includes('delta'))
     assert.equal(result.text, 'STACKATO_OK')
-    assert.ok(String(seen).includes('demo-alpha'))
-    assert.ok(!String(seen).includes('demo-charlie'))
+    assert.ok(String(seen).includes(project))
+    for (const id of other) assert.ok(!String(seen).includes(id))
     const history = await bridge({ action: 'history', session })
     assert.deepEqual(
       history.messages.map((m) => m.text),

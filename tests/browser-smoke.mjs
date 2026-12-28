@@ -1,3 +1,4 @@
+import './sample-home.mjs'
 import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
 import { ticket } from '../scripts/ui.mjs'
@@ -11,6 +12,29 @@ import { tmpdir } from 'node:os'
 // Test the current checkout with a fresh browser identity and isolated preferences.
 const dir = mkdtempSync(join(tmpdir(), 'stackato-desktop-test-'))
 const ws = new Workspace(dir)
+const { roles } = await import('../scripts/core.mjs')
+const { definition, sol, astra, codex } = await import('../scripts/models.mjs')
+ws.agents = async () =>
+  roles.map((role) => ({
+    role,
+    ...definition(role),
+    auth: true,
+    ready: true,
+    skills: role === 'developer' ? ['bmad-agent-dev', 'bmad-code-review'] : [],
+    adaptive: true,
+  }))
+ws.gateway = async ({ action }) =>
+  action === 'health'
+    ? { version: 'fixture' }
+    : { provider: codex, status: 'authenticated', models: [sol, astra], inherited: true }
+const task = {
+  id: 'demo-alpha~t_example',
+  root: 'demo-alpha~t_example',
+  card: 't_example',
+  role: 'reviewer',
+  title: 'Check the sample',
+  status: 'done',
+}
 const probe = createServer()
 probe.listen(0, '127.0.0.1')
 await once(probe, 'listening')
@@ -27,6 +51,28 @@ try {
   page.on('console', (e) => {
     if (e.type() === 'error') errors.push(e.text().slice(0, 200))
   })
+  await page.route('**/api/projects/demo-alpha/tasks', (route) => route.fulfill({ json: [task] }))
+  await page.route('**/api/tasks/demo-alpha~t_example', (route) =>
+    route.fulfill({
+      json: {
+        workflow: 'review-change',
+        cards: [task],
+        head: '12345678',
+        models: [],
+        results: {},
+        required: [],
+        commits: [],
+        files: ['example.txt'],
+        checkpoints: [],
+      },
+    }),
+  )
+  await page.route('**/api/tasks/demo-alpha~t_example/diff?*', (route) =>
+    route.fulfill({ json: { original: 'before', modified: 'after' } }),
+  )
+  await page.route('**/api/integrations/atlassian', (route) =>
+    route.fulfill({ json: { state: 'connected' } }),
+  )
   await page.goto(ticket().replace(':41768', ':' + port))
   const button = (name) => page.getByRole('button', { name, exact: true })
   await page.getByText('Hermes connected').waitFor()
@@ -175,8 +221,6 @@ try {
   ws.notifications.scan(() => [])
   const card = ws.one("SELECT value FROM preferences WHERE key='project'")
   const project = card ? JSON.parse(card.value) : 'demo-alpha'
-  const { cards } = await import('../packages/core/workspace.mjs')
-  const task = cards(project)[0]
   const notices = [
     {
       project,

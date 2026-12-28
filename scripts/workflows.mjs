@@ -1,3 +1,4 @@
+import { projectPolicy } from './project-policy.mjs'
 import {discussionInstructions} from '../packages/core/discussion.mjs'
 import { profileFor, roleFor } from './core.mjs'
 import {modelFor,pinModel} from './models.mjs'
@@ -37,7 +38,7 @@ export function refresh(info,persist=true){
     delete state.probe
     if(persist) event(info,'candidate.changed',{fingerprint})
   }
-  state.restricted=info.id==='demo-delta'&&protectedHash!==state.protectedHash
+  state.restricted=!!projectPolicy(info.id).protectedPattern&&protectedHash!==state.protectedHash
   if(persist) save(file(info,'state.json'),state)
   return state
 }

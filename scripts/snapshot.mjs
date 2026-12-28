@@ -1,3 +1,4 @@
+import { projectPolicy } from './project-policy.mjs'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, rmSync, renameSync, existsSync, unlinkSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
@@ -15,17 +16,18 @@ export function resolveRevision(repo, ref) {
   return git(repo,'rev-parse','--verify','--end-of-options',ref+'^{commit}')
 }
 
-// Sample's two vault client libraries are source code. Keep all other Secrets paths filtered.
 function selections(id,repo,revision) {
   const groups=[['.',...exclude]]
-  if(id==='demo-delta'){
+  const pattern=projectPolicy(id).sourcePattern
+  if(pattern){
+    const sourcePath=new RegExp(pattern)
     const files=git(repo,'ls-tree','-r','--name-only','-z',revision,'--','Secrets').split('\0')
-      .filter(p=>/^Secrets\/Sample\.Secrets(?:\.Abstractions)?\/(?:Vault\/|Configuration\/)?[A-Za-z0-9_.]+\.(?:csproj|cs)$/.test(p))
+      .filter(p=>/\.(?:csproj|cs)$/.test(p) && sourcePath.test(p))
     if(files.length) groups.push(files)
   }
   return groups
 }
-// Only Delta Sample is allowed to opt in. Read a regular blob at the exact
+// Only explicitly configured projects opt in. Read a regular blob at the exact
 // revision, never a local override, symlink, directory or exported substitution.
 function exportRootEnv(repo,revision,target) {
   const entry=git(repo,'ls-tree','-z',revision,'--',':(literal).env')
@@ -51,7 +53,7 @@ function extract(id, repo, revision, target, temp, reviewRootEnv) {
 export function snapshot(id, repo, {base,working=false,write=false,nuget=false}={}, storage=tasks) {
   const head=resolveRevision(repo,'HEAD')
   const baseline=base ? resolveRevision(repo,base) : head
-  const reviewRootEnv=!write && !working && baseline!==head && id==='demo-delta' &&
+  const reviewRootEnv=!write && !working && baseline!==head && !!projectPolicy(id).reviewRootEnv &&
     !!git(repo,'diff','--name-only','--no-renames',baseline,head,'--',':(literal).env')
   const parent=join(storage,id)
   mkdir(parent)

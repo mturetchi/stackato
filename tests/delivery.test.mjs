@@ -1,3 +1,4 @@
+import { samplePolicies } from './samples.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, unlinkSync } from 'node:fs'
@@ -5,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 const root = mkdtempSync(join(tmpdir(), 'delivery-'))
 process.env.HOME = root
+samplePolicies(root)
 test.after(() => rmSync(root, { recursive: true, force: true }))
 const { setFixtureRepo } = await import('./project-fixture.mjs')
 const { git, save, home } = await import('../scripts/core.mjs')

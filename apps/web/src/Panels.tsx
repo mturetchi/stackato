@@ -479,7 +479,9 @@ export function Team({
   cards,
   open,
   project,
+  qualityName,
 }: {
+  qualityName?: string
   agents: Agent[]
   cards: Card[]
   open: (r: string) => void
@@ -489,7 +491,7 @@ export function Team({
     <div className="page">
       <h1>Agents</h1>
       <p>Amelia can run Code Review. A separate read-only session handles independent approval.</p>
-      {project === 'demo-echo' && <QualityDashboard project={project} />}
+      {qualityName && <QualityDashboard project={project} name={qualityName} />}
       {agents
         .filter((a) => teamRole(a.role) === a.role)
         .map((a) => (

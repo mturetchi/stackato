@@ -24,6 +24,7 @@ import { intent, mentioned, reportedFinding } from '../../scripts/routing.mjs'
 import { checkout, sourceOrigin } from '../../scripts/repository.mjs'
 import { gate, required } from '../../scripts/verification.mjs'
 import { recoveryOffer } from '../../scripts/recovery.mjs'
+import { projectPolicy } from '../../scripts/project-policy.mjs'
 import { pilot, stages } from '../../scripts/quality-policy.mjs'
 import { viewQuality } from '../../scripts/quality.mjs'
 import { proposal, publishApproved } from './delivery.mjs'
@@ -39,7 +40,16 @@ export function project(id) {
 const boardFile = (id) => join(homedir(), '.hermes/kanban/boards', board(id), 'kanban.db')
 export function projects() {
   return Object.entries(readRegistry()).map(([id, { repo, name, brief, revision }]) => {
-    const data = { id, name, repo, brief, revision, checks: required(id), board: existsSync(boardFile(id)) }
+    const data = {
+      id,
+      name,
+      repo,
+      brief,
+      revision,
+      checks: required(id),
+      quality: !!projectPolicy(id).quality,
+      board: existsSync(boardFile(id)),
+    }
     try {
       return {
         ...data,
@@ -559,7 +569,13 @@ export function details(key) {
     : []
   return {
     cards: group,
-    preliminary: stale ? undefined : preliminaryFindings(info, state, group.find((c) => c.status === 'blocked')),
+    preliminary: stale
+      ? undefined
+      : preliminaryFindings(
+          info,
+          state,
+          group.find((c) => c.status === 'blocked'),
+        ),
     review: info.pilot ? undefined : reportFor(info, state, group, boardFile(info.id)),
     models: history(boardFile(info.id), info, state.checkpoints, profiles, state.quality?.history),
     workflow: info.workflow || info.action || 'review',

@@ -145,7 +145,19 @@ else:
     # Real branches and pushes are confined to disposable repositories.
     remote=home/"origin.git"
     repo=home/"checkout"
-    git("clone","-q","--bare","--no-local",SOURCE.parent/"demo-foxtrot",remote)
+    # Exercise real Git without accessing any sibling repositories.
+    seed = home / "sample"
+    git("init", "-q", "-b", "main", seed)
+    (seed/"README.md").write_text("# Example project\n")
+    (seed/"tests/sample").mkdir(parents=True)
+    (seed/"tests/sample/test_example.py").write_text(
+        "import unittest\nclass Example(unittest.TestCase):\n    def test_add(self): self.assertEqual(2+2,4)\nunittest.main()\n")
+    git("-C", seed, "add", ".")
+    git("-C", seed, "-c", "user.name=Fixture", "-c", "user.email=test@example.org", "commit", "-qm", "Fixture")
+    git("clone","-q","--bare","--no-local",seed,remote)
+    policy = home / ".local/share/stackato/project-policies.json"
+    policy.write_text(json.dumps({"demo-foxtrot":{"checks":{"policy":{"unittest":"tests/sample/test_example.py"}}}}))
+    policy.chmod(0o600)
     git("clone","-q",remote,repo)
     git("-C",repo,"config","user.name","Stackato Test")
     git("-C",repo,"config","user.email","test@example.org")
@@ -429,11 +441,11 @@ assert ok(operation='workspace',command='echo edited > local-file')['status']==0
 ok("kanban_block",reason="End of sandbox exercise",kind="needs_input")
 """)
     assert (repo/"local-file").read_text()=="edited\n"
-    projects=json.loads(subprocess.check_output(["node","--input-type=module","-e",
-        "import {defaults} from './projects/defaults.mjs'; console.log(JSON.stringify(defaults))"],cwd=SOURCE))
-    for project,entry in projects.items():
-        if project!="demo-foxtrot":
-            cli("register",project,str(SOURCE.parent/entry["directory"]))
+    for project in ["demo-foxtrot", "other", "demo-alpha", "demo-bravo", "demo-charlie", "demo-delta"]:
+        if project not in ("demo-foxtrot","other"):
+            copy = home / project
+            git("clone", "-q", remote, copy)
+            cli("register",project,str(copy))
         cli("onboard-project",project,"--local")
         check=re.search(r"Card: (\w+)",cli("review-change",project,"--hold"))[1]
         worker(check,"reviewer","""

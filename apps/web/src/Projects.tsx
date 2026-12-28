@@ -197,7 +197,9 @@ export function Projects({ list, select }: { list: Project[]; select: (id: strin
             {p.branch} {p.head.slice(0, 10)} · {p.board ? 'Board connected' : 'Board missing'} · {p.id}
           </div>
           {!p.checks.length && (
-            <p className="mt-2 text-amber-500">Approval requires trusted checks in projects/checks.json.</p>
+            <p className="mt-2 text-amber-500">
+              Approval requires trusted checks in ~/.local/share/stackato/project-policies.json.
+            </p>
           )}
           <details className="mt-3">
             <summary>Agent instructions</summary>

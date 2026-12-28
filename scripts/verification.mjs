@@ -1,14 +1,14 @@
+import { projectPolicy } from './project-policy.mjs'
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync, readlinkSync, lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { checkout,validateCheckout } from './repository.mjs'
-import { source,json,git } from './core.mjs'
+import { git } from './core.mjs'
 import { checks } from './quality-policy.mjs'
 import { recoveryChecks,recoverySetup } from './recovery.mjs'
 import { sandbox } from './workspace.mjs'
 
-const suites=json(join(source,'projects/checks.json'))
-const selectedSuites=(id,info)=>({...suites[id],...checks(info),...recoveryChecks(info)})
+const selectedSuites=(id,info)=>({...projectPolicy(id).checks,...checks(info),...recoveryChecks(info)})
 export const required=(id,info)=>Object.keys(selectedSuites(id,info))
 
 // Real Git candidates include commits, the index, tracked files and non-ignored additions.
@@ -16,6 +16,8 @@ export function inspect(root,info){
   const live=!!info?.checkout
   if(live) validateCheckout(info)
   const tree=createHash('sha256'), protectedTree=createHash('sha256')
+  const pattern=projectPolicy(info?.id).protectedPattern
+  const protectedPath=pattern && new RegExp(pattern)
   const paths=new Set()
   if(live){
     tree.update(git(root,'rev-parse','HEAD'))
@@ -36,7 +38,7 @@ export function inspect(root,info){
       const bytes=stat.isSymbolicLink()?readlinkSync(file):readFileSync(file)
       const row=JSON.stringify([path,stat.mode,createHash('sha256').update(bytes).digest('hex')])
       tree.update(row)
-      if(/(^|\/)Sample\.Store\/Migrations\/|(^|\/)SampleSnapshot\.cs$/.test(path)) protectedTree.update(row)
+      if(protectedPath?.test(path)) protectedTree.update(row)
     }
   }
   walk('')
@@ -46,7 +48,6 @@ export function inspect(root,info){
 export function inspectCandidate(info){return inspect(checkout(info),info)}
 
 const prepare='set -euo pipefail\nmkdir /tmp/candidate\ncp -a /work/. /tmp/candidate/\ncd /tmp/candidate\n'
-// Insert the discriminating assertion only in the disposable test copy.
 function commandFor(spec,info){
   const setup=info.checkout
     ? 'set -euo pipefail\nmkdir /tmp/candidate\ngit ls-files -co --exclude-standard --deduplicate -z | while IFS= read -r -d "" p; do if [[ -f "$p" || -L "$p" ]]; then printf "%s\\0" "$p"; fi; done | tar --null -T - -cf - | tar -C /tmp/candidate -xf -\ncd /tmp/candidate\n'
@@ -54,7 +55,7 @@ function commandFor(spec,info){
   if(spec.docs) return setup+'npm --prefix docs/tooling run check'
   if(spec.unittest) return setup+'python3 '+spec.unittest+' -v'
   if(!/^[a-z0-9._/-]+$/i.test(spec.dotnet)||spec.filter&&!/^[\w.]+$/.test(spec.filter)) throw Error('Invalid check definition')
-  return setup+(spec.patch?recoverySetup(spec):'')+
+  return setup+(spec.patch?recoverySetup(spec):'')+(spec.probe||'')+
     'mkdir /tmp/offline\ndotnet restore '+spec.dotnet+' --source /tmp/offline -p:NuGetAudit=false -clp:ErrorsOnly\nexitcode=0\n'+
     'dotnet test '+spec.dotnet+' --no-restore -c Release -clp:ErrorsOnly'+(spec.filter?' --filter FullyQualifiedName~'+spec.filter:'')+
     ' --logger "trx;LogFileName=run.trx" --results-directory /tmp/results 2>&1 || exitcode=$?\n'+
