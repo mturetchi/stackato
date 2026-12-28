@@ -8,13 +8,13 @@ Projects with a local quality policy use the [engineering quality pilot](docs/QU
 
 ## Start here
 
-Open **Stackato** from the Linux desktop or application menu. Choose **Set up agents**, sign in to OpenAI once for the team, and select a repository. Send a question or a task in English or Romanian. The [workspace guide](docs/UI.md) covers installation, permissions, review and recovery.
+**New to Stackato?** Follow the [Linux setup guide](docs/SETUP.md) to install the team and desktop launcher, try a sample repository without using model tokens, and send your first request.
 
-Open **Projects → Add project** to register an existing local Git checkout. Use the pencil to edit a project or the trash icon to remove it from the workspace. [Project management](docs/UI.md#manage-projects) covers restoration and verification settings.
+Already installed? Open **Stackato** from the application menu. Choose **Projects → Add project** to register a trusted local Git checkout. Select a project and send a question or task in English or Romanian. The [workspace guide](docs/UI.md) covers permissions, reviews and recovery.
 
 ### Terminal entry points
 
-After [installation and sign-in](#installation-and-additional-repositories), open The BMad Agent from any directory.
+After [installation and sign-in](docs/SETUP.md), open The BMad Agent from any directory.
 
 ```bash
 hermes -p bmad
@@ -161,26 +161,13 @@ Offline snapshot mode uses Git archive and a private Git index as a comparison b
 
 ## Installation and additional repositories
 
-See [BMAD setup and migration](docs/BMAD.md) for the upgrade path. Use Node 24+, npm, Git, tar, Python 3 with PyYAML, uv, Bubblewrap and Hermes 1.0.8.
-
-```bash
-npm ci
-node scripts/install.mjs
-stackato login
-node --test tests/*.test.mjs
-STACKATO_PILOT=1 node --test tests/pilot.test.mjs
-python3 tests/hermes_integration.py
-stackato register example /absolute/path/to/repository
-stackato investigate example "Identify the main application and test commands" --preview
-```
-
-The optional pilot checks locally registered repositories. Integration tests exercise the installed Hermes runtime with synthetic Git repositories, scripted agents and a disposable bare push destination.
+Start with [first-time setup](docs/SETUP.md) or [migration from v3](docs/BMAD.md#one-time-migration-from-v3). See [project management](docs/UI.md#manage-projects) to add or restore repositories and [validation](docs/VALIDATION.md) to run the developer test suites.
 
 The installer builds eight isolated [BMAD hosts](bmad/hosts.json) using the official release lock, [worker policy](policies/worker.md) and [guard plugin](plugins/stackato-guard/). See [BMAD updates](docs/BMAD.md#updating) for reproducible upgrades.
 
 For shared ChatGPT subscription access, use **Settings → Sign in with OpenAI** or run `stackato login` once. The eight installed profiles inherit the default Hermes credential pool. Automatic adoption of the separate Codex app login is disabled in Stackato profiles. `stackato doctor` checks local configuration and credential presence. Use **Test connection** or **Compare Sol and Astra** to verify inference. See the [model guide](docs/MODELS.md) for override, quota and migration behavior.
 
-Local files are under `~/.local/share/stackato`. The CLI, agents and desktop app share the private SQLite registry `projects.db`. Stackato imports a legacy `projects.json` once on initialization and leaves the original file intact. Back up `projects.db` to preserve subsequent changes. Task workspaces or in-place assignment directories are under `tasks/<project>/<run>/repo`. Hermes keeps profiles under `~/.hermes/profiles/stackato-*`. Keep this checkout available because the launcher and local worker use it at runtime.
+Local files are under `~/.local/share/stackato`. The CLI, agents and desktop app share the private SQLite registry `projects.db`. Stackato imports a legacy `projects.json` once on initialization and leaves the original file intact. Back up `projects.db` to preserve subsequent changes. Task workspaces or in-place assignment directories are under `tasks/<project>/<run>/repo`. Hermes keeps profiles under `~/.hermes/profiles/`. Keep this checkout available because the launcher and local worker use it at runtime.
 
 ## Boundaries and verification
 

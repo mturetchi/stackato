@@ -25,16 +25,7 @@ Hermes Kanban owns scheduling. Stackato enforces workspace access, the quality c
 
 ## Installation
 
-Use Node 24+, npm, Git, Python 3 with PyYAML, uv, Bubblewrap and Hermes 1.0.8. A clean setup downloads the pinned modules and Python dependencies. Run from the checkout.
-
-```bash
-npm ci
-node scripts/install.mjs
-npm run build
-stackato doctor
-```
-
-Use the Stackato desktop launcher or `hermes -p bmad`. The default Hermes home continues to hold the shared Codex grant and Atlassian MCP registration. Git uses the existing local account.
+Follow the [Linux setup guide](SETUP.md) for prerequisites, installation, desktop launch, a sample project and first sign-in. For terminal access after setup, run `hermes -p bmad`. The default Hermes home holds the shared Codex grant and Atlassian MCP registration. Git uses the existing local account.
 
 ## One-time migration from v3
 
