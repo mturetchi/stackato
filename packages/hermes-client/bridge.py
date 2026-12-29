@@ -142,7 +142,22 @@ async def run(data):
             raise ValueError("Unknown action")
         opts = {}
         if data.get("model"):
-            opts["model_override"] = {k:data[k] for k in ("model","provider","reasoning")}
+            route = {k: data[k] for k in ("model", "provider", "reasoning")}
+            # A frozen GUI session predating the local provider cannot resolve
+            # it through a one-turn override. An explicit model pick consults
+            # the current profile and keeps the existing session and history.
+            if data["provider"].startswith("custom:stackato-native-") or data.get("switchBack"):
+                selected = await client.rpc("session.mutate", session_id=sid, operation="model",
+                    request_id="engine-" + data["input"], payload=route,
+                    expected_revision=snapshot["revision"],
+                    expected_generation=snapshot["execution_generation"])
+                if selected.get("status") == "confirmation_required":
+                    return send("error", message="Hermes requires confirmation for this model switch. No message was sent.")
+                if (selected.get("model") != route["model"] or
+                        selected.get("provider") not in (None, route["provider"])):
+                    return send("error", message="Hermes did not confirm the selected model and engine. No message was sent.")
+            else:
+                opts["model_override"] = route
         receipt=await client.rpc("prompt.submit",session_id=sid,input_id=data["input"],text=data["text"],**opts)
         aid=receipt["admission_id"]
         send("accepted", admission=aid)

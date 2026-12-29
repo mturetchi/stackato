@@ -61,7 +61,7 @@ export function PullRequests({
   current?: number
   close: () => void
   select: (pr: PullRequest) => void
-  local: () => void
+  local?: () => void
 }) {
   const [search, setSearch] = useState('')
   const list = useInfiniteQuery({
@@ -144,12 +144,14 @@ export function PullRequests({
           )}
         </div>
         {list.error && <Account project={project} reload={list.refetch} error={list.error.message} />}
-        <div className="pr-footer">
-          <span>You can also paste a Bitbucket PR link in your request.</span>
-          <Button size="sm" variant="secondary" onClick={local}>
-            Review local changes
-          </Button>
-        </div>
+        {local && (
+          <div className="pr-footer">
+            <span>You can also paste a Bitbucket PR link in your request.</span>
+            <Button size="sm" variant="secondary" onClick={local}>
+              Review local changes
+            </Button>
+          </div>
+        )}
       </div>
     </Modal>
   )

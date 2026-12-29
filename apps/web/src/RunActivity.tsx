@@ -6,6 +6,8 @@ import { Stamp, roleName, Badge, Glyph, type Detail } from './ui'
 import Markdown from 'react-markdown'
 import { activitySteps, type ActivityStep } from './timeline'
 
+const engineName = (provider?: string) =>
+  provider?.startsWith('custom:stackato-native-') ? 'Codex Native' : 'Hermes'
 const numbers = new Intl.NumberFormat('en-US')
 const amount = (n?: number) => (n == null ? '—' : numbers.format(n))
 const count = (n: number | undefined, noun: string) => amount(n) + ' ' + noun + (n === 1 ? '' : 's')
@@ -74,7 +76,8 @@ function Attempt({ run, live, compact = false }: { run: ModelRun; live: boolean;
     <div className="run-activity">
       <div className="run-config">
         <span>
-          {run.actual || run.model} · {run.effort === 'xhigh' ? 'Extra high' : run.effort} effort
+          {engineName(run.provider)} · {run.actual || run.model} ·{' '}
+          {run.effort === 'xhigh' ? 'Extra high' : run.effort} effort
         </span>
         {live && <Heartbeat now={now} at={run.heartbeat} />}
       </div>
@@ -252,7 +255,8 @@ export function AgentTimeline({ detail, inspect }: { detail: Detail; inspect?: (
             <Badge status={status} />
             <span className="flowstep-details">
               <small className="block text-muted text-[10px]">
-                {run?.actual || run?.model || card.model} · {run?.effort || card.effort}
+                {engineName(run?.provider || card.provider)} · {run?.actual || run?.model || card.model} ·{' '}
+                {run?.effort || card.effort}
               </small>
               {run && <Attempt compact run={run} live={status === 'running' && !run.ended} />}
               <Stamp label={started ? 'Started' : 'Created'} at={started || created} />
@@ -298,7 +302,7 @@ export function AgentTimeline({ detail, inspect }: { detail: Detail; inspect?: (
             ) : (
               card.model && (
                 <p>
-                  {card.model} · {card.effort} effort
+                  {engineName(card.provider)} · {card.model} · {card.effort} effort
                 </p>
               )
             )}

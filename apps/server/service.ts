@@ -1,13 +1,20 @@
+import { NativeRuntime } from './native.ts'
 import { benchmark, reportPath } from '../../scripts/benchmark.mjs'
 import { existsSync, readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { fork } from 'node:child_process'
-import { configure, codex, selectModel } from '../../scripts/models.mjs'
+import { configure, codex, selectModel, nativeProvider } from '../../scripts/models.mjs'
 import { EventEmitter } from 'node:events'
 import { home, mkdir, roles, source, readRegistry } from '../../scripts/core.mjs'
 import { plan, project } from '../../packages/core/workspace.mjs'
-import { chooseReviewTarget, followsFindings, resolveReview, reviewUrl } from '../../scripts/review.mjs'
+import {
+  chooseReviewTarget,
+  followsFindings,
+  reportsResolution,
+  resolveReview,
+  reviewUrl,
+} from '../../scripts/review.mjs'
 import { reportedFinding } from '../../scripts/routing.mjs'
 import { bridge } from '../../packages/hermes-client/index.ts'
 import { NotificationCenter } from './notifications.ts'
@@ -48,6 +55,8 @@ function discussion(text: string) {
   )
 }
 const missingReviewTarget = 'This review has no PR attached. Send it again to load the current comparison.'
+const recheckFindings =
+  'Review the latest revision and recheck each previous finding against the business rules, documentation and tests.'
 export class Workspace {
   db: DatabaseSync
   notifications: NotificationCenter
@@ -55,6 +64,7 @@ export class Workspace {
   live = new Map<string, { stream: string; tool: string }>()
   signins = new Map<string, Login>()
   logins = new Map<string, AbortController>()
+  native: NativeRuntime
   gateway = bridge
   run = work
   inventory?: Promise<Agent[]>
@@ -62,6 +72,7 @@ export class Workspace {
   providerCache?: Promise<Provider>
   nextProbe = 0
   constructor(dir = ui) {
+    this.native = new NativeRuntime(dir)
     mkdir(dir)
     this.db = new DatabaseSync(join(dir, 'workspace.db'))
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000;
@@ -317,7 +328,7 @@ export class Workspace {
     const originals = new Map<string, string>()
     const rows = requests.map(({ wire, ...r }) => {
       const plan = JSON.parse(r.plan)
-      if (plan.fix) originals.set(wire, r.text)
+      if (plan.fix || (plan.target && reportsResolution(r.text))) originals.set(wire, r.text)
       return { ...r, plan }
     })
     const last = requests.at(-1)
@@ -330,7 +341,13 @@ export class Workspace {
       }
     }
     const recovery = this.recoverableReview(c, last)
-    if (recovery) Object.assign(rows.at(-1)!, { retryPr: recovery.preview.target.prId })
+    if (recovery) {
+      const prId = recovery.preview.target.prId
+      Object.assign(
+        rows.at(-1)!,
+        last?.card ? { priorReview: { card: recovery.card, prId } } : { retryPr: prId },
+      )
+    }
     return {
       messages: messages.map((m: Line) => ({
         ...m,
@@ -344,35 +361,40 @@ export class Workspace {
       ...this.live.get(id),
     }
   }
-  // Only the original pre-launch target errors are safe to retry. Never
-  // replay an interrupted launch, a stale chat, or a request with write access.
+  // Only pre-launch errors can retry in place. A misrouted local assignment
+  // must start a separate review from the earlier PR card.
   private recoverableReview(c: Row, r?: Row) {
-    if (
-      !r ||
-      r.stage !== 'failed' ||
-      r.card ||
-      r.active ||
-      !r.requested ||
-      r.mode === 'chat' ||
-      ![chooseReviewTarget, missingReviewTarget].includes(r.error)
-    )
-      return
+    if (!r || r.active || !r.requested || r.mode === 'chat') return
     const old = JSON.parse(r.plan)
-    if (old.target || old.write || old.push || old.suggested !== 'review-change') return
+    if (old.target || old.write || old.push) return
+    const failed =
+      r.stage === 'failed' &&
+      !r.card &&
+      old.suggested === 'review-change' &&
+      [chooseReviewTarget, missingReviewTarget].includes(r.error)
+    const misrouted = r.stage === 'assigned' && r.card && reportsResolution(r.text)
+    if (!failed && !misrouted) return
     try {
       const next = this.prepare(c.project, r.text, c.id, 'task')
       const target = next.preview.target
       if (!target || next.preview.write || next.preview.push) return
       const previous = this.one(
-        `SELECT id FROM requests WHERE conversation=? AND stage='assigned' AND card IS NOT NULL
+        `SELECT card FROM requests WHERE conversation=? AND stage='assigned' AND card IS NOT NULL
           AND mode!='chat' AND json_extract(plan,'$.target.workspaceId')=?
-          AND json_extract(plan,'$.target.repoId')=? AND json_extract(plan,'$.target.prId')=?`,
+          AND json_extract(plan,'$.target.repoId')=? AND json_extract(plan,'$.target.prId')=?
+          AND rowid < (SELECT rowid FROM requests WHERE id=?) ORDER BY rowid DESC LIMIT 1`,
         c.id,
         target.workspaceId,
         target.repoId,
         target.prId,
+        r.id,
       )
-      if (previous) return { text: next.text, preview: { ...next.preview, target, chatModel: old.chatModel } }
+      if (previous?.card.startsWith(c.project + '~'))
+        return {
+          card: previous.card,
+          text: next.text,
+          preview: { ...next.preview, target, engine: old.engine, chatModel: old.chatModel },
+        }
     } catch {
       // Ambiguous targets still require a fresh selection.
     }
@@ -479,7 +501,7 @@ export class Workspace {
         c.project + ': ' + row.text,
         'task',
         at,
-        JSON.stringify({ ...preview, fix: binding, replaces: key }),
+        JSON.stringify({ ...preview, engine: JSON.parse(row.plan).engine, fix: binding, replaces: key }),
       )
       this.sql('UPDATE conversations SET updated=? WHERE id=?', at, c.id)
       this.db.exec('COMMIT')
@@ -523,15 +545,22 @@ export class Workspace {
     )
       return { text, preview }
     const previous = conversation ? this.previousTargets(conversation) : []
-    const resolved = resolveReview(project(key).repo, text, previous)
+    const instruction = reportsResolution(text) ? text + '\n' + recheckFindings : text
+    const resolved = resolveReview(project(key).repo, instruction, previous)
     return resolved === text ? { text, preview } : { text: resolved, preview: plan(key, resolved) }
   }
-  async send(id: string, input: { id: string; text: string; mode: string }) {
+  async send(id: string, input: { id: string; text: string; mode: string; engine?: 'hermes' | 'codex' }) {
     const c = this.conversation(id)
+    const native = input.engine === 'codex'
     const staff = await this.agents(true)
     const old = this.one('SELECT * FROM requests WHERE id=?', input.id)
     if (old) {
-      if (old.conversation !== id || old.text !== input.text || old.mode !== input.mode)
+      if (
+        old.conversation !== id ||
+        old.text !== input.text ||
+        old.mode !== input.mode ||
+        (JSON.parse(old.plan).engine ?? 'hermes') !== (input.engine ?? 'hermes')
+      )
         throw Error('Request identity conflict.')
       return { id: input.id }
     }
@@ -541,7 +570,8 @@ export class Workspace {
       throw Error(
         'The BMad Agent · ' + (leader?.installationIssue || 'Check the Hermes profile in Settings.'),
       )
-    if (!leader.auth) {
+    if (native && leader.provider !== codex) throw Error('Cannot replace a custom agent provider.')
+    if (!native && !leader.auth) {
       if (leader.status === 'rate-limited')
         throw Error('OpenAI quota exhausted. Retry after the limit resets.')
       if (leader.status === 'unauthenticated')
@@ -589,14 +619,25 @@ export class Workspace {
         'orchestrator',
         leader,
       )
-      if (!(await this.provider()).models.includes(choice.model))
+      if (native) {
+        const catalog = await this.native.prepare()
+        if (!catalog.get(choice.model)?.includes(choice.effort))
+          throw Error('Codex Native does not offer ' + choice.model + ' at ' + choice.effort + ' effort.')
+        choice.provider = nativeProvider(choice.effort)
+        Object.assign(preview, { engine: 'codex' })
+      } else if (!(await this.provider()).models.includes(choice.model))
         throw Error('The selected model is unavailable. Refresh access in Settings.')
       Object.assign(preview, { chatModel: choice })
     }
     if (leader.provider === codex || preview.reviewFix || preview.reportedTarget) {
       const duplicate = this.one('SELECT * FROM requests WHERE id=?', input.id)
       if (duplicate) {
-        if (duplicate.conversation !== id || duplicate.text !== input.text || duplicate.mode !== input.mode)
+        if (
+          duplicate.conversation !== id ||
+          duplicate.text !== input.text ||
+          duplicate.mode !== input.mode ||
+          (JSON.parse(duplicate.plan).engine ?? 'hermes') !== (input.engine ?? 'hermes')
+        )
           throw Error('Request identity conflict.')
         return { id: input.id }
       }
@@ -681,11 +722,21 @@ export class Workspace {
     this.live.set(c.id, live)
     try {
       const choice = JSON.parse(r.plan).chatModel
+      const switchBack =
+        choice?.provider === codex &&
+        this.one(
+          `SELECT json_extract(plan,'$.engine') AS engine FROM requests
+          WHERE conversation=? AND rowid < (SELECT rowid FROM requests WHERE id=?)
+          AND json_extract(plan,'$.chatModel') IS NOT NULL ORDER BY rowid DESC LIMIT 1`,
+          c.id,
+          key,
+        )?.engine === 'codex'
       const result = await this.gateway(
         {
           action: 'submit',
           session: c.session,
           input: key,
+          ...(switchBack ? { switchBack: 'hermes' } : {}),
           text: r.wire,
           ...(choice ? { model: choice.model, provider: choice.provider, reasoning: choice.effort } : {}),
         },
@@ -729,7 +780,7 @@ export class Workspace {
         return
       }
       this.nextProbe = 0
-      const status = (await this.provider()).status
+      const status = JSON.parse(r.plan).engine === 'codex' ? null : (await this.provider()).status
       const error =
         status === 'rate-limited'
           ? 'Quota exhausted. Refresh access after reset and resend this request.'
@@ -792,9 +843,7 @@ export class Workspace {
       !root.startsWith(c.project + '~')
     )
       throw Error('Review project mismatch.')
-    const text =
-      'Review the latest revision and recheck each previous finding against the business rules, documentation and tests.\n' +
-      pr.url
+    const text = recheckFindings + '\n' + pr.url
     const preview = plan(c.project, text)
     if (preview.write || preview.push || !preview.target || preview.suggested !== 'review-change')
       throw Error('Only a read-only PR review can start here.')
@@ -828,7 +877,7 @@ export class Workspace {
         c.project + ': ' + text,
         'task',
         at,
-        JSON.stringify(preview),
+        JSON.stringify({ ...preview, engine: original.engine }),
       )
       this.sql('UPDATE conversations SET updated=? WHERE id=?', at, c.id)
       this.db.exec('COMMIT')
@@ -847,25 +896,45 @@ export class Workspace {
     )
     if (!r) return
     const c = this.conversation(r.conversation, true)
-    const { chatModel: _, autoPush, replaces: _replaces, ...preview } = JSON.parse(r.plan)
+    const { chatModel: _, engine, autoPush, replaces: _replaces, ...preview } = JSON.parse(r.plan)
     const staff = await this.agents(true)
+    let catalog: Map<string, string[]> | undefined
+    if (engine === 'codex') {
+      try {
+        catalog = await this.native.prepare()
+      } catch (error: any) {
+        this.sql(
+          "UPDATE requests SET stage='setup',error=? WHERE id=? AND stage IN ('ready','setup','review-error')",
+          error.message,
+          key,
+        )
+        this.notify(c.id)
+        return
+      }
+    }
     const missing = preview.roles.filter(
-      (role: string) => !staff.some((a) => a.role === role && a.ready && a.auth),
+      (role: string) =>
+        !staff.some((a) => a.role === role && a.ready && (catalog ? a.provider === codex : a.auth)),
     )
-    const models = staff.some((a) => a.provider === codex) ? (await this.provider()).models : null
-    if (models) {
-      for (const a of staff.filter((a) => preview.roles.includes(a.role) && a.auth)) {
+    const models = !catalog && staff.some((a) => a.provider === codex) ? (await this.provider()).models : null
+    if (models || catalog) {
+      for (const a of staff.filter((a) => preview.roles.includes(a.role) && (catalog || a.auth))) {
         const choice = selectModel({ id: c.project, request: r.text, workflow: preview.suggested }, a.role, a)
-        if (!models.includes(choice.model)) missing.push(a.role + ' (' + choice.model + ' unavailable)')
+        if (catalog && !catalog.get(choice.model)?.includes(choice.effort))
+          missing.push(a.role + ' (Codex Native · ' + choice.model + ' · ' + choice.effort + ' unavailable)')
+        if (models && !models.includes(choice.model))
+          missing.push(a.role + ' (' + choice.model + ' unavailable)')
       }
     }
     if (missing.length) {
       const profile = staff.find((a) => missing.includes(a.role) && a.installationIssue)
       const reason =
         profile?.installationIssue ||
-        (staff.some((a) => a.status === 'rate-limited')
-          ? 'Quota exhausted. Refresh access after reset, then retry.'
-          : 'Check access in Settings, then retry.')
+        (catalog
+          ? 'Check Codex Native access and model settings.'
+          : staff.some((a) => a.status === 'rate-limited')
+            ? 'Quota exhausted. Refresh access after reset, then retry.'
+            : 'Check access in Settings, then retry.')
       this.sql(
         "UPDATE requests SET stage='setup',error=? WHERE id=? AND stage IN ('ready','setup','review-error')",
         reason + ' ' + missing.join(', '),
@@ -911,6 +980,7 @@ export class Workspace {
         id: c.project,
         text: preview.fix ? r.text : r.wire.slice(prefix.length),
         request: key,
+        engine,
         preview,
         autoPush,
         history,

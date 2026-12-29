@@ -112,9 +112,19 @@ export function selectModel(info, role, settings = effective(role), escalation =
   return pick(model, effort, 'Recommended ' + role + ' settings')
 }
 
+// The local provider URL pins reasoning even when a compatible client drops reasoning_effort.
+export function nativeProvider(effort) {
+  if (!levels.includes(effort)) throw Error('Unsupported reasoning effort.')
+  return 'custom:stackato-native-' + effort
+}
 export function modelFor(info, role, escalation = '') {
   const settings = existsSync(settingsFile(role)) ? effective(role) : { ...definition(role), adaptive: true }
-  return selectModel(info, role, settings, escalation)
+  const choice = selectModel(info, role, settings, escalation)
+  if (info.engine === 'codex') {
+    if (choice.provider !== codex) throw Error('Cannot replace a custom agent provider.')
+    choice.provider = nativeProvider(choice.effort)
+  }
+  return choice
 }
 
 export function runKanbanAdapter(script, payload) {

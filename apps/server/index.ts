@@ -1,4 +1,7 @@
+import { registerNative } from './native.ts'
 import fastify from 'fastify'
+import { registerBenchmark } from '../lab/routes.ts'
+import { Conflict, type Lab } from '../lab/experiments.ts'
 import cookie from '@fastify/cookie'
 import serve from '@fastify/static'
 import { createHash, randomBytes } from 'node:crypto'
@@ -21,12 +24,13 @@ const params = (req: any) => req.params as Record<string, string>
 const roleOf = (req: any) => z.enum(roles).parse(params(req).role)
 const launchDir = join(ui, 'launch')
 const lifetime = 7 * 24 * 3600
-export function app(workspace: Workspace, port = 41768) {
+export function app(workspace: Workspace, port = 41768, benchmark?: () => Lab) {
   const api = fastify({ logger: false, bodyLimit: 64000 })
   const host = '127.0.0.1:' + port
   const ws = workspace
   mkdir(launchDir)
   api.register(cookie)
+  if (ws.native) registerNative(api, ws.native, port)
   api.addHook('onRequest', async (req, res) => {
     res.header('X-Content-Type-Options', 'nosniff').header('Referrer-Policy', 'no-referrer')
     res.header(
@@ -48,6 +52,7 @@ export function app(workspace: Workspace, port = 41768) {
       return res.code(401).send({ error: 'Open Stackato from the desktop launcher to sign in.' })
   })
   api.setErrorHandler((e: any, _req, res) => {
+    if (e instanceof Conflict) return res.code(409).send({ error: e.message })
     const message = e instanceof z.ZodError ? 'Invalid selection or input.' : e.message
     res.code(400).send({
       error: /Command failed|SQLITE|spawn|ENOENT|^Cannot read/.test(message)
@@ -405,6 +410,10 @@ export function app(workspace: Workspace, port = 41768) {
       action: z.enum(['approve', 'forget']).parse(action),
     })
   })
+  api.register(async (scope) =>
+    registerBenchmark(scope, benchmark, (id, prId) => ws.run('benchmarkPR', { id, prId })),
+  )
+  api.get('/benchmark', async (_req, res) => res.sendFile('index.html'))
   api.register(serve, { root: join(source, 'apps/web/dist'), index: 'index.html' })
   return api
 }

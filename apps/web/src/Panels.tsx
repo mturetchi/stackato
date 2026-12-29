@@ -100,6 +100,60 @@ export function AgentList({
     </div>
   )
 }
+function NativeConnection({ action }: { action: Action }) {
+  const connection = useQuery({
+    queryKey: ['codex-native'],
+    queryFn: () => api<import('../../lab/contracts').Availability>('engines/codex'),
+    refetchInterval: (q) => (q.state.data?.status === 'signing-in' ? 2000 : false),
+    refetchOnWindowFocus: false,
+  })
+  const info = connection.data
+  const pending = info?.status === 'signing-in'
+  return (
+    <>
+      <h2>Codex Native</h2>
+      <div className="box">
+        <div className="row">
+          <h3>Codex App Server</h3>
+          <Badge status={info?.status || (connection.isError ? 'unavailable' : 'Checking')} />
+        </div>
+        <p className="my-3">
+          Select Codex Native beside Auto route in Chat to use it for the entire assignment. This login is
+          shared with Review benchmark. Hermes still coordinates the team.
+        </p>
+        {info?.error && <p className="warning">{info.error}</p>}
+        {info?.device && (
+          <p>
+            Enter <strong>{info.device.code}</strong> at{' '}
+            <a className="underline" href={info.device.url} target="_blank" rel="noreferrer">
+              OpenAI sign-in
+            </a>
+            .
+          </p>
+        )}
+        <div className="flex flex-wrap gap-2">
+          {info && info.status !== 'authenticated' && (
+            <Button
+              disabled={connection.isFetching}
+              onClick={() =>
+                action(async () => {
+                  await api('engines/codex/' + (pending ? 'cancel' : 'login'), {})
+                  await connection.refetch()
+                })
+              }
+            >
+              {pending ? 'Cancel sign-in' : 'Sign in to Codex Native'}
+            </Button>
+          )}
+          <Button variant="secondary" disabled={connection.isFetching} onClick={() => connection.refetch()}>
+            <RefreshCw size={14} />
+            Check Codex Native
+          </Button>
+        </div>
+      </div>
+    </>
+  )
+}
 export function Settings({
   agents,
   role,
@@ -218,6 +272,7 @@ export function Settings({
               : 'Connect Atlassian'}
         </Button>
       </div>
+      <NativeConnection action={action} />
       <h2>Shared connection</h2>
       <div className="box">
         <div className="row">

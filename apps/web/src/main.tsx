@@ -1,4 +1,5 @@
 import { ConversationHistory, ConversationRow, RemoveConversation } from './Conversations'
+import { ReviewBenchmark } from './ReviewBenchmark'
 import { Metrics } from './Metrics'
 import { defaultScope } from '../../../packages/contracts/metrics'
 import { StopTasks } from './Stop'
@@ -17,6 +18,7 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import Markdown from 'react-markdown'
 import {
   ChartNoAxesCombined,
+  FlaskConical,
   ArrowUp,
   Square,
   ArrowUpRight,
@@ -101,9 +103,11 @@ const nav = [
   ['changes', 'Changes', GitPullRequest],
   ['agents', 'Agents', Users],
   ['metrics', 'Metrics', ChartNoAxesCombined],
+  ['benchmark', 'Review benchmark', FlaskConical],
   ['memory', 'Memory', Database],
 ] as const
-type Page = 'chat' | 'tasks' | 'changes' | 'agents' | 'memory' | 'metrics' | 'settings' | 'projects'
+type Page =
+  'chat' | 'tasks' | 'changes' | 'agents' | 'memory' | 'metrics' | 'benchmark' | 'settings' | 'projects'
 
 function Welcome({
   name,
@@ -192,6 +196,26 @@ function Preview({
         : stage
   const [push, setPush] = useState(false)
   const [busy, setBusy] = useState(false)
+  const prior =
+    blocked?.status === 'blocked' && !blocked.stopped && detail?.needsComparison && !plan.write
+      ? row.priorReview
+      : undefined
+  function startFreshReview() {
+    if (busy || !prior) return
+    setBusy(true)
+    action(async () => {
+      try {
+        const next = await api('tasks/' + prior.card + '/review-again', { confirm: true })
+        await Promise.all(
+          [['thread', next.conversation], ['conversations'], ['cards']].map((queryKey) =>
+            client.invalidateQueries({ queryKey }),
+          ),
+        )
+      } finally {
+        setBusy(false)
+      }
+    })
+  }
   function continueReview() {
     if (busy || !resumeReview || !blocked) return
     setBusy(true)
@@ -266,10 +290,11 @@ function Preview({
       <Stamp at={row.at} label="Requested" />
       {!linked && <p className="mt-2 whitespace-pre-wrap break-words">{row.text}</p>}
       {prFailure && !row.card && <p className="mt-2">Review did not start. No Kanban card was created.</p>}
+      {!plan.chatModel && plan.engine === 'codex' && <p className="text-xs">Codex Native</p>}
       {plan.chatModel && (
         <p className="text-xs">
-          {roleName('orchestrator')} · {plan.chatModel.model} · {plan.chatModel.effort} ·{' '}
-          {plan.chatModel.reason}
+          {plan.engine === 'codex' ? 'Codex Native' : 'Hermes'} · {roleName('orchestrator')} ·{' '}
+          {plan.chatModel.model} · {plan.chatModel.effort} · {plan.chatModel.reason}
         </p>
       )}
       <p className="my-2">
@@ -374,9 +399,21 @@ function Preview({
           <h3>
             {roleName(blocked.role)} {blocked.stopped ? 'stopped' : 'blocked'}
           </h3>
-          <p className="warning whitespace-pre-wrap">
-            {blocked.result || blocked.failure || blocked.comment || 'Open the assignment for details.'}
-          </p>
+          {prior ? (
+            <>
+              <p className="my-2">
+                This task used the local checkout. PR #{prior.prId} was reviewed earlier in this chat. Start a
+                read-only review of its latest revision with the previous findings.
+              </p>
+              <Button disabled={busy} onClick={startFreshReview}>
+                {busy ? 'Preparing review…' : 'Re-review PR #' + prior.prId}
+              </Button>
+            </>
+          ) : (
+            <p className="warning whitespace-pre-wrap">
+              {blocked.result || blocked.failure || blocked.comment || 'Open the assignment for details.'}
+            </p>
+          )}
           {row.canPrepareFix && blocked.role === 'orchestrator' && blocked.status === 'blocked' && (
             <Button disabled={busy} onClick={prepareFix}>
               {busy ? 'Checking PR revision…' : 'Prepare implementation'}
@@ -415,6 +452,7 @@ function Preview({
             </>
           ) : (
             !blocked.stopped &&
+            !prior &&
             !row.canPrepareFix &&
             !plan.write &&
             (plan.target || /\b(?:PR|pull[ -]requests?)\b/i.test(row.text)) && (
@@ -461,13 +499,18 @@ function Preview({
 function App({ prefs }: { prefs: any }) {
   const [project, setProject] = useState<string>(prefs.project || '')
   const [conversation, setConversation] = useState<string>(prefs.conversation || '')
-  const [page, setPage] = useState<Page>('chat')
+  const [page, setPage] = useState<Page>(() => (location.pathname === '/benchmark' ? 'benchmark' : 'chat'))
+  useEffect(() => {
+    const route = page === 'benchmark' ? '/benchmark' : '/'
+    if (location.pathname !== route) window.history.replaceState(null, '', route)
+  }, [page])
   const [metricScope, setMetricScope] = useState(defaultScope)
   const [role, setRole] = useState('orchestrator')
   const [light, setLight] = useState(prefs.theme === 'light')
   const [left, setLeft] = useState(window.innerWidth >= 850)
   const [right, setRight] = useState(window.innerWidth >= 1120)
-  const showActivity = right && page !== 'metrics'
+  const globalPage = page === 'metrics' || page === 'benchmark'
+  const showActivity = right && !globalPage
   const [history, setHistory] = useState(false)
   const [picker, setPicker] = useState(false)
   const [removing, setRemoving] = useState<Conversation | null>(null)
@@ -478,6 +521,9 @@ function App({ prefs }: { prefs: any }) {
   const [draft, setDraft] = useState('')
   const [prOpen, setPrOpen] = useState(false)
   const [pr, setPr] = useState<PullRequest | null>(null)
+  const [engine, setEngine] = useState<'hermes' | 'codex'>(() =>
+    localStorage.getItem('stackato.engine') === 'codex' ? 'codex' : 'hermes',
+  )
   const request = pr ? (draft.trim() || reviewPrompt) + '\n' + pr.url : draft.trim()
   const [debounced, setDebounced] = useState('')
   useEffect(() => {
@@ -499,7 +545,9 @@ function App({ prefs }: { prefs: any }) {
   const preview = showPreview ? proposal.data : null
   const [sending, setSending] = useState(false)
   const input = useRef<HTMLTextAreaElement>(null)
-  const pending = useRef<{ id: string; conv: string; text: string; mode: string } | null>(null)
+  const pending = useRef<{ id: string; conv: string; text: string; mode: string; engine: string } | null>(
+    null,
+  )
   const projects = useQuery({
     queryKey: ['projects'],
     queryFn: () => api<Project[]>('projects'),
@@ -529,7 +577,7 @@ function App({ prefs }: { prefs: any }) {
     setHistory(false)
     pending.current = null
     save({ project: next, conversation: null })
-    if (!next || (project && !['projects', 'settings', 'metrics', 'agents'].includes(page)))
+    if (!globalPage && (!next || (project && !['projects', 'settings', 'agents'].includes(page))))
       setPage('projects')
   }, [projects.data, project, metricScope.project])
   const agents = useQuery({
@@ -682,16 +730,16 @@ function App({ prefs }: { prefs: any }) {
     }
     const text = request
     const req =
-      pending.current?.text === text && pending.current.mode === mode
+      pending.current?.text === text && pending.current.mode === mode && pending.current.engine === engine
         ? pending.current
-        : { id: crypto.randomUUID(), conv: conversation || crypto.randomUUID(), text, mode }
+        : { id: crypto.randomUUID(), conv: conversation || crypto.randomUUID(), text, mode, engine }
     chat.position(true)
     pending.current = req
     setSending(true)
     action(async () => {
       try {
         if (!conversation) await api('conversations', { id: req.conv, project })
-        await api('conversations/' + req.conv + '/messages', { id: req.id, mode, text })
+        await api('conversations/' + req.conv + '/messages', { id: req.id, mode, text, engine })
         if (pending.current === req) {
           setConversation(req.conv)
           save({ conversation: req.conv, project })
@@ -770,6 +818,8 @@ function App({ prefs }: { prefs: any }) {
 
   function body(): ReactNode {
     if (!projects.data && page === 'chat') return <div className="page">Loading projects…</div>
+    if (page === 'benchmark')
+      return <ReviewBenchmark projects={list} project={project} openSettings={() => configure()} />
     if (page === 'metrics')
       return (
         <Metrics
@@ -879,11 +929,15 @@ function App({ prefs }: { prefs: any }) {
                           {m.role === 'assistant' && (
                             <h3>
                               <Glyph name="orchestrator" small /> {roleName('orchestrator')}
+                              {r?.plan.engine === 'codex' && (
+                                <span className="text-xs font-normal text-muted">Codex Native</span>
+                              )}
                             </h3>
                           )}
                           {m.role === 'assistant' &&
                           (r?.stage === 'review-error' ||
                             r?.retryPr ||
+                            r?.priorReview ||
                             r?.plan.fix ||
                             (r?.plan.target && r.card)) ? (
                             <details>
@@ -1034,7 +1088,7 @@ function App({ prefs }: { prefs: any }) {
               }}
             />
             <div className="row">
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2">
                 <label className="mode">
                   <Workflow size={15} />
                   {mode === 'auto' ? 'Auto route' : mode === 'chat' ? 'Chat only' : 'Create task'}
@@ -1043,6 +1097,26 @@ function App({ prefs }: { prefs: any }) {
                     <option value="auto">Auto route</option>
                     <option value="chat">Chat only</option>
                     <option value="task">Create task</option>
+                  </select>
+                </label>
+                <label
+                  className="mode"
+                  title="Use this engine for the message and every agent assigned to it"
+                >
+                  {engine === 'codex' ? 'Codex Native' : 'Hermes'}
+                  <ChevronDown size={13} />
+                  <select
+                    aria-label="Execution engine"
+                    value={engine}
+                    disabled={sending || active}
+                    onChange={(e) => {
+                      const next = e.target.value === 'codex' ? 'codex' : 'hermes'
+                      setEngine(next)
+                      localStorage.setItem('stackato.engine', next)
+                    }}
+                  >
+                    <option value="hermes">Hermes</option>
+                    <option value="codex">Codex Native</option>
                   </select>
                 </label>
                 <span className="permissions">
@@ -1169,7 +1243,12 @@ function App({ prefs }: { prefs: any }) {
       <main>
         <header>
           {!left && <Tool icon={PanelLeft} title="Show sidebar" click={() => setLeft(true)} />}
-          {page === 'metrics' ? (
+          {page === 'benchmark' ? (
+            <span className="flex items-center gap-2">
+              <FlaskConical size={17} className="text-accent" />
+              Review benchmark <span className="divider">/</span> Experimental
+            </span>
+          ) : page === 'metrics' ? (
             <span className="flex items-center gap-2">
               <ChartNoAxesCombined size={17} className="text-accent" />
               Metrics <span className="divider">/</span>{' '}
@@ -1255,12 +1334,12 @@ function App({ prefs }: { prefs: any }) {
               }}
             />
             <Tool icon={History} title="Conversation history" click={openHistory} />
-            {page !== 'metrics' && (
+            {!globalPage && (
               <Tool icon={PanelRight} title="Toggle agent activity" click={() => setRight(!right)} />
             )}
           </div>
         </header>
-        {issue && (
+        {issue && page !== 'benchmark' && (
           <div className="notice">
             <CircleAlert size={16} />
             {issue}

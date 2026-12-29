@@ -88,10 +88,10 @@ const settings = {
   ],
   reviewer: ['workflow.interactive=false', 'workflow.review=low', 'workflow.fixes=handoff'],
 }
-export function prepare() {
+export function prepare(destination = home, selectedRoles = roles) {
   restore()
-  mkdir(home)
-  const root = mkdtempSync(join(home, 'bmad-setup-'))
+  mkdir(destination)
+  const root = mkdtempSync(join(destination, 'bmad-setup-'))
   const scripts = join(root, '_bmad/scripts')
   const skill = join(skillRoot, 'bmad')
   const run = (file, ...args) =>
@@ -113,7 +113,7 @@ export function prepare() {
       '--module-answers',
       join(bundle, 'answers.toml'),
     )
-    for (const role of roles) {
+    for (const role of selectedRoles) {
       const name = profileFor(role)
       const input = join(skillRoot, name)
       const output = join(root, 'hosts', name)

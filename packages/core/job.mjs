@@ -1,3 +1,4 @@
+import { benchmarkPullRequest } from './benchmark-pr.mjs'
 import { collectMetrics } from './metrics.mjs'
 import { openPullRequests } from '../../scripts/review.mjs'
 import { postFinding, commentStatus } from './reports.mjs'
@@ -24,6 +25,7 @@ process.once('message', ({ job, data }) => {
       createProject: () => changeProject('create', data),
       restoreProject: () => changeProject('restore', data),
       agents: () => agents(data.sync === true),
+      benchmarkPR: () => benchmarkPullRequest(data.id, project(data.id), data.prId),
       pullRequests: () => openPullRequests(project(data.id).repo, data.page),
       launch: () => launch(data),
       reportedSource: () => reportedSource(data),

@@ -870,3 +870,16 @@ test('Only open discussions can receive verified replies. Changes and duplicates
   assert.equal(postFinding(load(), open.id, deps).commentId, 27)
   assert.equal(sent.length, 1)
 })
+
+import {benchmarkPullRequest} from '../packages/core/benchmark-pr.mjs'
+test('Benchmark uses the verified private PR diff with additions and no checkout edits', t=>{
+ const {repo,base,head,snapshot,destination}=fixture(t)
+ const prepared=benchmarkPullRequest('example',{repo,brief:'Example context'},39,()=>snapshot())
+ assert.equal(prepared.base,base)
+ assert.equal(prepared.head,head)
+ assert.match(prepared.patch,/\+edited/)
+ assert.match(prepared.patch,/\+new/)
+ assert.match(prepared.context,/Example context/)
+ assert.equal(git(repo,'rev-parse','HEAD'),destination)
+ assert.equal(git(repo,'diff'),'')
+})

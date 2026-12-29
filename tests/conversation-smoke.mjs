@@ -243,10 +243,15 @@ try {
   assert.equal(await input.inputValue(), 'Verifică logica.')
   await page.getByRole('button', { name: /Review code/ }).click()
   await page.getByRole('button', { name: /Check timing 39/ }).click()
+  const engine = page.getByLabel('Execution engine')
+  assert.equal(await engine.inputValue(), 'hermes')
+  await engine.selectOption('codex')
   const sent = []
+  const engines = []
   const intercept = async (route) => {
     if (route.request().method() !== 'POST') return route.continue()
     if (route.request().url().endsWith('/messages')) {
+      engines.push(route.request().postDataJSON().engine)
       sent.push(route.request().postDataJSON().text)
       return route.fulfill({ status: 400, json: { error: 'Stopped before submission' } })
     }
@@ -257,6 +262,9 @@ try {
   await page.route('**/api/projects/*/preview', intercept)
   await input.press('Enter')
   await page.getByText('Stopped before submission').waitFor()
+  assert.deepEqual(engines, ['codex'])
+  assert.ok(!page.url().includes('benchmark'))
+  await engine.selectOption('hermes')
   assert.deepEqual(sent, ['Verifică logica.\nhttps://bitbucket.org/team/project/pull-requests/39'])
   await page.unrouteAll()
   ws.notifications.deliver = async () => {}
@@ -657,8 +665,7 @@ try {
           duration: 9,
           tokens: 2000,
           outcome: 'changes_requested',
-          summary:
-            'Missing edge case. F1: The handler drops valid items. F2: The retry changes the order.',
+          summary: 'Missing edge case. F1: The handler drops valid items. F2: The retry changes the order.',
           reviewNotes: [{ id: 3, at: at - 4000, text: '**Reproduction** open a second session.' }],
         },
         { ...base, role: 'developer', run: 3, at: new Date(at - 2000).toISOString(), tokens: 500 },
@@ -1146,6 +1153,57 @@ try {
   assert.equal(resumed, 1)
   await page.unrouteAll()
   console.log('Blocked review keeps preliminary notes separate and resumes only the same read-only card.')
+  const misrouted = {
+    ...originalRow,
+    canPrepareFix: false,
+    text: 'the author fixed the observations',
+    priorReview: { card: 'demo-alpha~t_previous', prId: 81 },
+    plan: { suggested: 'investigate', roles: ['orchestrator', 'architect'], write: false, head: commit },
+  }
+  await page.route('**/api/conversations/' + saved.id, (route) =>
+    route.fulfill({ json: { messages: [], requests: [misrouted], stream: '' } }),
+  )
+  await page.route('**/api/tasks/' + misrouted.card, (route) =>
+    route.fulfill({
+      json: {
+        workflow: 'investigate',
+        write: false,
+        needsComparison: true,
+        head: commit,
+        cards: [
+          {
+            id: misrouted.card,
+            root: misrouted.card,
+            role: 'architect',
+            status: 'blocked',
+            result: 'Please provide the updated PR URL.',
+          },
+        ],
+        models: [],
+        required: [],
+        results: {},
+        commits: [],
+        checkpoints: [],
+        files: [],
+      },
+    }),
+  )
+  let rechecks = 0
+  await page.route('**/api/tasks/demo-alpha~t_previous/review-again', (route) => {
+    assert.deepEqual(route.request().postDataJSON(), { confirm: true })
+    rechecks++
+    return route.fulfill({ json: { conversation: saved.id, request: crypto.randomUUID() } })
+  })
+  await page.reload()
+  const fresh = page.getByRole('button', { name: 'Re-review PR #81' })
+  await fresh.waitFor()
+  assert.equal(await page.getByText('Please provide the updated PR URL.').count(), 0)
+  assert.equal(rechecks, 0)
+  await fresh.click()
+  await page.getByRole('button', { name: 'Re-review PR #81', disabled: false }).waitFor()
+  assert.equal(rechecks, 1)
+  await page.unrouteAll()
+  console.log('A misrouted follow-up opens a fresh review from the original PR card on demand.')
   await page.getByText('New request', { exact: true }).click()
   const realGateway = ws.gateway
   const slowReply = Promise.withResolvers()

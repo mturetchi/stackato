@@ -17,7 +17,12 @@
     "test:integration": "STACKATO_UI_INTEGRATION=1 python3 tests/hermes_integration.py",
     "test:quality": "STACKATO_QUALITY_ONLY=1 python3 tests/hermes_integration.py",
     "benchmark": "node scripts/benchmark.mjs",
-    "test:auth": "python3 tests/codex-auth.py"
+    "test:auth": "python3 tests/codex-auth.py",
+    "benchmark:prepare": "node apps/lab/prepare.ts",
+    "test:lab": "node --test tests/lab.test.mjs",
+    "test:lab:native": "node tests/lab-native.mjs",
+    "test:lab:engines": "node tests/lab-native.mjs --with-hermes",
+    "test:lab:browser": "node tests/lab-browser.mjs"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.6",

@@ -329,6 +329,9 @@ test('Re-review pins only the PR from the current conversation and reloads it th
   const link = 'https://bitbucket.org/team/project/pull-requests/39'
   const text = 'the PR is updated, please perform a code review again'
   const first = await send('Review this pull request.\n' + link)
+  const resolution = 'the author fixed the observations'
+  await call(preview, { text: resolution, conversation: other }, 400)
+  assert.equal((await call(preview, { text: resolution, conversation, mode: 'chat' })).target, undefined)
   await call(preview, { text, conversation: other }, 400)
   await call('projects/demo-alpha/preview', { text, conversation }, 400)
   await call(preview, { text }, 400)
@@ -340,6 +343,11 @@ test('Re-review pins only the PR from the current conversation and reloads it th
     'Review it again',
     'Review the latest changes',
     'please review, the user fixed your observations',
+    resolution,
+    'The author has addressed all your findings.',
+    'All previous observations have been resolved!',
+    'Autorul a rezolvat observațiile.',
+    'Toate observațiile au fost corectate',
     'Verifică dacă s-au rezolvat observațiile',
     'PR-ul a fost actualizat, fă din nou review',
     'Revizuiește din nou',
@@ -356,6 +364,11 @@ test('Re-review pins only the PR from the current conversation and reloads it th
     'Review the latest changes in my local checkout',
     'Review local changes again',
     'Do not review this PR again',
+    'The author fixed the observations?',
+    'The author has not fixed the observations',
+    'The author fixed the observations locally',
+    'Did the author fix the observations?',
+    'Please fix the observations',
     'Should I review the PR again?',
     'The developer asked "Review PR #39?"\nShould I review this again?',
     'The author wrote "Can we agree on PR #39?"\nPlease review again?',
@@ -365,6 +378,7 @@ test('Re-review pins only the PR from the current conversation and reloads it th
     assert.equal((await call(preview, { conversation, text: prompt })).target, undefined)
   }
   await send(text, 'chat')
+  await send(resolution, 'chat')
   await send('Should I review the PR again?')
   await send('Do not review the PR again')
   assert.equal(launched.length, 1)
@@ -390,6 +404,7 @@ test('Re-review pins only the PR from the current conversation and reloads it th
   assert.equal(launched.at(-1).preview.target.prId, 40)
   assert.deepEqual(launched.at(-1).history, [])
   await call(preview, { conversation, text }, 400)
+  await call(preview, { conversation, text: resolution }, 400)
   await call('tasks/' + pending.id + '/retry', {})
   assert.equal(launched.at(-1).text, resolved)
   assert.equal(launched.length, 4)
@@ -499,6 +514,25 @@ test('Review latest revision uses the original PR conversation and deduplicates 
     mode: 'task',
   })
   const key = project + '~t_demo'
+  const statement = 'the author fixed the observations'
+  const thread = 'conversations/' + conversation
+  const blocked = randomUUID()
+  const { plan } = await import('../packages/core/workspace.mjs')
+  ws.sql(
+    "INSERT INTO requests VALUES(?,?,?,?,?,?,?,'assigned',1,0,?,NULL)",
+    blocked,
+    conversation,
+    statement,
+    project + ': ' + statement,
+    'auto',
+    Date.now(),
+    JSON.stringify(plan(project, statement)),
+    project + '~t_local',
+  )
+  const last = (await call(thread)).requests.at(-1)
+  assert.deepEqual(last.priorReview, { prId: 40, card: key })
+  assert.equal(last.retryPr, undefined)
+  assert.equal(launched.length, 1)
   const run = ws.run
   ws.run = async (job, data) => {
     if (job === 'details')
@@ -525,6 +559,24 @@ test('Review latest revision uses the original PR conversation and deduplicates 
   assert.equal(launched[1].history[0].id, old.id)
   assert.equal(launched[1].preview.target.prId, 40)
   assert.equal(launched[1].preview.write || launched[1].preview.push, false)
+  assert.equal((await call(thread)).requests.find((r) => r.id === blocked).priorReview, undefined)
+  assert.equal(ws.one('SELECT card FROM requests WHERE id=?', blocked).card, project + '~t_local')
+
+  const turn = { id: randomUUID(), text: statement, mode: 'auto' }
+  await call(thread + '/messages', turn)
+  await call(thread + '/messages', turn)
+  assert.equal(launched.length, 3)
+  const followUp = launched[2]
+  assert.equal(followUp.preview.target.prId, 40)
+  assert.deepEqual(followUp.preview.allowed, ['review-change'])
+  assert.equal(followUp.preview.write || followUp.preview.push, false)
+  assert.ok(followUp.text.endsWith(url))
+  assert.match(followUp.text, /recheck each previous finding/)
+  assert.deepEqual(
+    followUp.history.map((entry) => entry.id),
+    [one.request, old.id],
+  )
+  assert.equal((await call(thread)).messages.at(-2).text, statement)
 })
 
 test('Fix these observations carries the prior review without granting edits or push', async (t) => {
@@ -1237,4 +1289,116 @@ test('Project CRUD preserves history, refuses active work, stale edits and repos
   assert.equal((await call('conversations'))[0].id, chat)
   assert.equal(readRegistry()[id].revision, 4)
   assert.equal(git(repo, 'log', '-1', '--format=%s'), 'Test')
+})
+
+test('Codex Native stays on the regular chat, permission and task paths, including follow-up roles', async (t) => {
+  const { ws, call, launched } = await fixture(t)
+  const { modelFor, nativeProvider, definition, levels, codex, astra, sol, settingsFile } =
+    await import('../scripts/models.mjs')
+  const { hostConfig } = await import('../scripts/agents.mjs')
+  const { dirname } = await import('node:path')
+  const { json } = await import('../scripts/core.mjs')
+  const id = randomUUID()
+  const path = 'conversations/' + id
+  const catalog = new Map([
+    [sol, levels],
+    [astra, levels],
+  ])
+  ws.native.engine.catalog = async () => catalog
+  const active = []
+  const gateway = ws.gateway
+  ws.gateway = async (data, ...rest) => {
+    if (data.action === 'submit') active.push(data)
+    return gateway(data, ...rest)
+  }
+  ws.agents = async () =>
+    roles.map((role) => ({ role, ...definition(role), ready: true, auth: false, adaptive: true }))
+  for (const role of roles) {
+    const file = settingsFile(role)
+    mkdir(dirname(file))
+    save(file, { ...hostConfig(role), local: 'retained' })
+    t.after(() => rmSync(file, { force: true }))
+  }
+  await call('conversations', { id, project: 'demo-alpha' })
+  const chat = { id: randomUUID(), mode: 'chat', engine: 'codex', text: 'Hello' }
+  await call(path + '/messages', { ...chat, engine: 'both' }, 400)
+  await call(path + '/messages', chat)
+  await call(path + '/messages', chat)
+  assert.equal(active.length, 1)
+  assert.equal(active[0].provider, nativeProvider('medium'))
+  assert.equal(launched.length, 0)
+  assert.equal((await call(path)).requests[0].plan.engine, 'codex')
+  await call(path + '/messages', { ...chat, engine: 'hermes' }, 400)
+  const task = {
+    id: randomUUID(),
+    mode: 'auto',
+    engine: 'codex',
+    text: 'Fix this concurrency regression and push after review.',
+  }
+  await call(path + '/messages', task)
+  assert.equal(launched.length, 0)
+  assert.equal((await call(path)).requests[1].stage, 'confirm')
+  assert.equal(active[1].provider, nativeProvider('xhigh'))
+  const confirm = 'tasks/' + task.id + '/confirm'
+  await call(confirm, { allow: true }, 400)
+  await call(confirm, { allow: true, push: true })
+  assert.equal(launched.length, 1)
+  assert.equal(launched[0].engine, 'codex')
+  assert.equal(launched[0].preview.push, true)
+  assert.ok(!('engine' in launched[0].preview))
+  for (const role of roles) {
+    const info = { id: 'demo-alpha', request: task.text, action: 'task' }
+    const original = modelFor(info, role)
+    const selected = modelFor({ ...info, engine: 'codex' }, role)
+    assert.equal(original.provider, codex)
+    assert.deepEqual(selected, { ...original, provider: nativeProvider(original.effort) })
+    const cfg = json(settingsFile(role))
+    assert.equal(cfg.local, 'retained')
+    assert.equal(cfg.model.provider, codex)
+    assert.ok(cfg.providers[selected.provider.slice(7)].base_url.endsWith('/' + selected.effort + '/v1'))
+  }
+  const review = modelFor({ ...launched[0], request: task.text }, 'reviewer', 'Repeated failures')
+  assert.equal(review.provider, nativeProvider('max'))
+  const oldAgents = ws.agents
+  ws.agents = async () => (await oldAgents()).map((a) => ({ ...a, auth: true }))
+  ws.provider = async () => ({ models: [sol, astra], status: 'authenticated' })
+  await call(path + '/messages', { ...chat, id: randomUUID(), engine: 'hermes' })
+  assert.equal(active[2].switchBack, 'hermes')
+  assert.equal(active[2].provider, codex)
+  assert.equal(active[2].session, active[0].session)
+  catalog.clear()
+  await call(path + '/messages', { ...chat, id: randomUUID() }, 400)
+  assert.equal(active.length, 3)
+})
+test('Native endpoint rejects browsers, unlisted tools and malformed actions', async (t) => {
+  const { ws, server } = await fixture(t)
+  const url = '/internal/codex/xhigh/v1/chat/completions'
+  const payload = {
+    model: 'gpt-6.3-astra',
+    stream: true,
+    messages: [{ role: 'user', content: 'test' }],
+    tools: [{ type: 'function', function: { name: 'stackato_task' } }],
+  }
+  const local = { host: headers.host, authorization: 'Bearer ' + ws.native.key(true) }
+  const send = async (headers) => server.inject({ method: 'POST', url, headers, payload })
+  assert.equal((await send({ ...local, origin: headers.origin })).statusCode, 403)
+  assert.equal((await send({ host: headers.host })).statusCode, 403)
+  for (const value of [
+    { tool: 'other', arguments: '{}' },
+    { tool: 'stackato_task', arguments: 'bad' },
+  ]) {
+    ws.native.engine.review = async () => JSON.stringify({ ...value, answer: '' })
+    assert.equal((await send(local)).statusCode, 400)
+  }
+  ws.native.engine.review = async (packet, notify) => {
+    assert.equal(packet.effort, 'xhigh')
+    notify('Usage', { input: 130, output: 5, cached: 43, reasoning: 1 })
+    return JSON.stringify({ answer: '', tool: 'stackato_task', arguments: '{"operation":"context"}' })
+  }
+  const result = await send(local)
+  assert.equal(result.statusCode, 200)
+  assert.match(result.body, /stackato_task/)
+  assert.match(result.body, /"total_tokens":135/)
+  assert.match(result.body, /"cached_tokens":43/)
+  assert.match(result.body, /\[DONE\]/)
 })

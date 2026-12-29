@@ -27,6 +27,7 @@ export const message = z
       .min(1)
       .max(10000)
       .regex(/^[^\0]+$/),
+    engine: z.enum(['hermes', 'codex']).optional(),
     mode: z.enum(['auto', 'chat', 'task']).default('auto'),
   })
   .strict()
@@ -427,6 +428,7 @@ export type Detail = {
 }
 export type RequestRow = {
   retryPr?: number
+  priorReview?: { card: string; prId: number }
   canPrepareFix?: boolean
   id: string
   text: string
@@ -438,6 +440,7 @@ export type RequestRow = {
   active: number
   requested: number
   plan: {
+    engine?: 'hermes' | 'codex'
     chatModel?: ModelSettings & { reason: string }
     reportedTarget?: { prId: number }
     replaces?: string

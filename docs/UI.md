@@ -2,6 +2,17 @@
 
 Launch **Stackato** from the Linux application menu or desktop. It opens a local page in the default browser. The launcher starts the server when needed and passes a short-lived sign-in link. Reopen the launcher if your browser loses its session.
 
+## Choosing the execution engine
+
+Use the selector beside **Auto route** in Chat. It works for **Chat only**, **Auto route** and **Create task**, with or without a PR. Hermes is the initial choice. The browser remembers the last selection for subsequent messages across projects. Each request keeps its engine through confirmation, retries, Kanban assignments, QA, review, corrections and delivery. Changing the selector affects the next message. A previous task keeps its engine. Each request runs once. Use [Review benchmark](LAB.md) for a separate, read-only comparison.
+
+- **Hermes** uses the standard shared provider and the configured BMAD models.
+- **Codex Native** uses Codex App Server for model turns. Install the Codex CLI and Bubblewrap, then check **Settings → Codex Native**. An existing Native benchmark sign-in works here too. The Codex desktop login stays separate.
+
+Hermes owns sessions, the tool loop, Kanban and access controls in both modes. The first Native request registers local providers in the installed BMAD profiles without changing their default models. The endpoint uses a private local key and the existing Stackato port. Keep the local server running for Native work. The provider receives conversation and tool context. Each step starts a fresh, isolated Codex turn and returns a validated answer or one tool request. Hermes checks and executes authorized tools. Native replies are delivered after validation. Long tasks can incur additional startup and context costs. A missing model or effort blocks execution. There is no automatic engine switch.
+
+The same permission rules apply to both engines. The Developer retains the existing host access for authorized tasks. Delivery and posting still require their existing authorizations.
+
 ## Optional quality pilot
 
 For projects with a local quality policy, open **Changes & review** to see the **Acceptance contract**, changes since the last review and evidence for each finding. Open **Agents** for **Engineering quality** and per-role usage. The [pilot guide](QUALITY.md) explains the handoffs, limits and metrics.
@@ -115,13 +126,15 @@ Both paths publish the existing reviewed commits. They do not create an extra co
 
 Open **Settings → Atlassian MCP → Connect Atlassian**. Complete consent in the browser. Hermes manages this OAuth grant separately from the Codex desktop connection. Stackato uses the [Atlassian v2 MCP endpoint](https://support.atlassian.com/bitbucket-cloud/docs/connect-your-ai-coding-tools-to-bitbucket-cloud/) through the installed Hermes runtime. The connection check verifies tool discovery. Each request also requires access to its private repository through MCP and Git.
 
-Select a project and choose **New request → Review code**. The picker appears only for code reviews. Search loaded open pull requests by number, title, author or branch. Use **Load more** for additional results. Choose a PR, adjust the instructions and press **Send**. Selecting a PR alone does not start a review. To change the selection, click the attached PR. Switching projects or starting a new request clears it. **Review local changes** keeps the local review workflow.
+Select a project and choose **New request → Review code**. Search open pull requests by number, title, author or branch. Choose a PR, adjust the instructions, select **Hermes** or **Codex Native** beside **Auto route**, then press **Send**. Both engines use the same PR snapshot, issue history, checks and approval controls. Selecting a PR alone does not start a review. To change the selection, click the attached PR. Switching projects or starting a new request clears it. **Review local changes** keeps the local review workflow.
 
 If the repository is inaccessible, use **Sign in to Atlassian** in the picker. Stackato opens Atlassian in a new tab in the current browser. If you are already signed in, check which account Atlassian shows before continuing. Choose the account with repository access. A successful check replaces the active Stackato connection across projects. Canceling or failing the check leaves the previous connection active.
 
 Alternatively, paste one full Bitbucket Cloud PR URL in your request. The same link works with `stackato task` and `stackato review-change`. Use a separate request for implementation.
 
 In a chat with one previously assigned PR, a review request such as “Please review, the author fixed your observations” uses that PR. Check the PR number above the composer. Stackato loads the latest revision and verifies a new comparison. If several PRs were reviewed, name one explicitly (“Review PR #39”), select it in the picker or paste its link. Other conversations never supply a target. Ask for “Review local changes” to review the local checkout.
+
+In **Auto route**, a short statement such as “The author fixed the observations” in a single-PR conversation starts a read-only re-review. Use **Chat only** for a status update without a task. If an older follow-up was blocked on the local checkout, **Re-review PR #40** starts a fresh comparison from the earlier review and preserves the blocked assignment.
 
 You can paste a quoted discussion and add a direct review instruction on a separate final line. Stackato distinguishes “Pipeline #83” from “PR #40” and keeps the quoted discussion as context. If the latest read-only request failed before scheduling because the PR could not be identified, **Retry review of PR #40** appears when Stackato can verify the target against an earlier assignment in the same chat. This reuses your original instructions and fetches the current revision.
 

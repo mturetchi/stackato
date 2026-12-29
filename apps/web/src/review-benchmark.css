@@ -1,0 +1,562 @@
+.review-benchmark {
+  width: min(1100px, 92%);
+  margin: 0 auto;
+}
+.review-benchmark .rb-primary,
+.review-benchmark .rb-chosen i {
+  background: var(--bright);
+}
+.review-benchmark button,
+.review-benchmark a {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.review-benchmark button {
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  background: var(--hover);
+  min-height: 36px;
+  padding: 0 13px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.review-benchmark button:hover:not(:disabled) {
+  background: var(--hover);
+}
+.review-benchmark button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.review-benchmark button:focus-visible,
+.review-benchmark summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.review-benchmark svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.8;
+  flex: none;
+}
+.review-benchmark h1,
+.review-benchmark h2,
+.review-benchmark p {
+  margin: 0;
+}
+.review-benchmark h1 {
+  font-size: 32px;
+  font-weight: 610;
+  letter-spacing: -1.3px;
+  margin: 9px 0;
+}
+.review-benchmark h2 {
+  font-size: 17px;
+  font-weight: 590;
+  letter-spacing: -0.4px;
+}
+.review-benchmark p {
+  color: var(--muted);
+  line-height: 1.6;
+}
+.review-benchmark small,
+.review-benchmark dt {
+  font-size: 12px;
+  color: var(--muted);
+}
+.review-benchmark strong {
+  font-weight: 550;
+}
+.review-benchmark .rb-row,
+.review-benchmark .rb-between {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.review-benchmark .rb-between {
+  justify-content: space-between;
+}
+.review-benchmark .rb-count,
+.review-benchmark .rb-status {
+  font-size: 11px;
+  font-weight: 510;
+  letter-spacing: 0.1px;
+  border-radius: 6px;
+  background: var(--hover);
+  color: var(--soft);
+  padding: 4px 7px;
+}
+.review-benchmark .rb-count {
+  line-height: 1;
+}
+.review-benchmark .rb-intro {
+  margin: 36px 0 25px;
+}
+.review-benchmark .rb-eyebrow {
+  color: var(--accent);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 1.5px;
+  font-weight: 580;
+}
+.review-benchmark .rb-grid {
+  display: grid;
+  grid-template-columns: 355px minmax(0, 1fr);
+  gap: 22px;
+  padding-bottom: 60px;
+}
+.review-benchmark .rb-card {
+  background: var(--panel);
+  padding: 23px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+.review-benchmark .rb-grid .rb-controls,
+.review-benchmark .rb-grid article {
+  display: flex;
+  flex-direction: column;
+  gap: 17px;
+  min-width: 0;
+}
+.review-benchmark .rb-choices {
+  display: grid;
+  gap: 7px;
+  margin: 18px 0;
+}
+.review-benchmark .rb-choice {
+  height: 45px;
+  justify-content: start;
+  gap: 12px;
+  background: var(--bg);
+  color: var(--soft);
+  border-color: var(--edge);
+}
+.review-benchmark .rb-choice i {
+  margin-left: auto;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1px solid var(--dim);
+}
+.review-benchmark .rb-chosen,
+.review-benchmark .rb-chosen:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--wash);
+}
+.review-benchmark .rb-chosen i {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #102a26;
+}
+.review-benchmark .rb-chosen i svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 3;
+}
+.review-benchmark dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  row-gap: 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+  margin: 18px 0 21px;
+}
+.review-benchmark dd {
+  margin: 0;
+  font-size: 13px;
+  text-align: right;
+}
+.review-benchmark dt {
+  font-size: 13px;
+}
+.review-benchmark .rb-primary {
+  width: 100%;
+  height: 43px;
+  background: var(--accent);
+  color: #0e2a26;
+  font-weight: 630;
+  font-size: 14px;
+  border: 0;
+}
+.review-benchmark .rb-primary:hover:not(:disabled) {
+  background: var(--bright);
+}
+.review-benchmark .rb-primary:disabled {
+  opacity: 0.48;
+}
+.review-benchmark .rb-limit {
+  justify-content: center;
+  margin: 12px 0 0;
+}
+.review-benchmark .rb-limit svg,
+.review-benchmark .rb-refs svg {
+  width: 14px;
+}
+.review-benchmark .rb-plain,
+.review-benchmark .rb-ghost {
+  background: none;
+  border: 0;
+  padding: 5px;
+  min-height: 26px;
+}
+.review-benchmark .rb-plain {
+  color: var(--muted);
+}
+.review-benchmark .rb-ghost,
+.review-benchmark a,
+.review-benchmark .rb-accent {
+  color: var(--accent);
+}
+.review-benchmark .rb-ghost svg,
+.review-benchmark .rb-good svg,
+.review-benchmark a svg {
+  width: 14px;
+}
+.review-benchmark .rb-account {
+  margin-top: 12px;
+  font-size: 13px;
+}
+.review-benchmark .rb-account svg {
+  color: var(--muted);
+}
+.review-benchmark .rb-account .rb-ghost svg {
+  color: inherit;
+}
+.review-benchmark .rb-note,
+.review-benchmark .rb-device p {
+  font-size: 12px;
+  line-height: 1.55;
+  margin-top: 12px;
+}
+.review-benchmark .rb-device {
+  margin: 12px 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg);
+  padding: 10px;
+}
+.review-benchmark .rb-device p {
+  margin: 0 0 8px;
+}
+.review-benchmark .rb-device code {
+  font-size: 14px;
+}
+.review-benchmark .rb-hero {
+  background: linear-gradient(115deg, var(--wash) 0%, var(--panel) 72%);
+  padding: 26px 28px;
+}
+.review-benchmark .rb-snapshot .rb-between {
+  font-weight: 510;
+  font-size: 12px;
+  color: var(--soft);
+}
+.review-benchmark .rb-snapshot h2 {
+  font-size: 24px;
+  margin: 24px 0 8px;
+  letter-spacing: -0.8px;
+}
+.review-benchmark .rb-snapshot p {
+  max-width: 570px;
+}
+.review-benchmark .rb-refs {
+  font-size: 12px;
+  color: var(--soft);
+  margin: 18px 0;
+  flex-wrap: wrap;
+}
+.review-benchmark .rb-divider {
+  height: 14px;
+  border-right: 1px solid var(--edge);
+  margin: 0 3px;
+}
+.review-benchmark code {
+  font: 12px monospace;
+  color: var(--muted);
+}
+.review-benchmark .rb-hash {
+  display: block;
+  overflow-wrap: anywhere;
+  margin: 5px 0;
+}
+.review-benchmark details {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  margin-top: 14px;
+}
+.review-benchmark details p {
+  font-size: 13px;
+  margin: 10px 0;
+  overflow-wrap: anywhere;
+}
+.review-benchmark summary {
+  color: var(--soft);
+  font-size: 13px;
+  cursor: pointer;
+}
+.review-benchmark .rb-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  flex: 1;
+  min-height: 315px;
+  flex-direction: column;
+  gap: 10px;
+}
+.review-benchmark .rb-empty p {
+  max-width: 385px;
+  font-size: 13px;
+}
+.review-benchmark .rb-empty .rb-row {
+  font-size: 12px;
+  color: var(--accent);
+  margin: 16px 0 0;
+}
+.review-benchmark .rb-diagram {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: min(100%, 360px);
+  padding: 38px 0;
+  margin: -20px 0 4px;
+  background: radial-gradient(#3a4747 0.7px, transparent 1px);
+  background-size: 12px 12px;
+  mask-image: radial-gradient(ellipse, #000 48%, transparent 75%);
+}
+.review-benchmark .rb-diagram span,
+.review-benchmark .rb-diagram b {
+  position: relative;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: #242c30;
+  color: var(--soft);
+  border: 1px solid var(--edge);
+  width: 43px;
+  height: 43px;
+}
+.review-benchmark .rb-diagram b {
+  width: 60px;
+  height: 60px;
+  border-radius: 18px;
+  color: var(--accent);
+  background: linear-gradient(130deg, #224d45, #19302f);
+  box-shadow:
+    0 0 0 6px #19302e88,
+    0 0 34px #26ddb42a;
+  border-color: #408776;
+}
+.review-benchmark .rb-diagram b svg {
+  width: 27px;
+  height: 27px;
+}
+.review-benchmark .rb-diagram i {
+  width: 54px;
+  border-bottom: 1px dashed #508d81;
+}
+.review-benchmark .rb-diagram span svg {
+  height: 21px;
+  width: 21px;
+}
+.review-benchmark .rb-good,
+.review-benchmark .rb-good svg {
+  color: var(--accent);
+}
+.review-benchmark .rb-warn,
+.review-benchmark .rb-alert {
+  color: var(--warn);
+  font-size: 13px;
+  margin-top: 8px;
+}
+.review-benchmark .rb-alert {
+  background: #32291e;
+  border: 1px solid #55412b;
+  border-radius: 10px;
+  padding: 14px;
+  margin: 10px 0 18px;
+}
+.review-benchmark .rb-stop {
+  background: #42282a;
+  color: #ffb3ac;
+}
+.review-benchmark table {
+  width: 100%;
+  text-align: right;
+  border-collapse: collapse;
+  font-size: 13px;
+  margin-top: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.review-benchmark td,
+.review-benchmark th {
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+.review-benchmark td:first-child,
+.review-benchmark th:first-child {
+  text-align: left;
+  color: var(--muted);
+}
+.review-benchmark th {
+  font-weight: 550;
+}
+.review-benchmark .rb-event {
+  display: grid;
+  grid-template-columns: 140px 100px 1fr;
+  gap: 10px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  padding: 14px 0;
+  line-height: 1.6;
+}
+.review-benchmark .rb-event span {
+  color: var(--accent);
+}
+.review-benchmark .rb-findings p {
+  font-size: 13px;
+  margin-top: 12px;
+}
+.review-benchmark .rb-overlay {
+  z-index: 50;
+  position: fixed;
+  inset: 0;
+  background: #0009;
+  display: flex;
+  justify-content: end;
+}
+.review-benchmark .rb-drawer {
+  padding: 24px;
+  background: var(--side);
+  width: min(100%, 430px);
+  overflow: auto;
+}
+.review-benchmark .rb-drawer .rb-between {
+  margin-bottom: 24px;
+}
+.review-benchmark .rb-history {
+  display: flex;
+  width: 100%;
+  padding: 16px;
+  margin-bottom: 10px;
+  justify-content: space-between;
+  text-align: left;
+}
+.review-benchmark .rb-history small {
+  display: block;
+  margin-top: 7px;
+}
+@media (max-width: 1100px) {
+  .review-benchmark .rb-grid {
+    grid-template-columns: 300px minmax(0, 1fr);
+    gap: 14px;
+  }
+  .review-benchmark .rb-card {
+    padding: 18px;
+  }
+  .review-benchmark .rb-event {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .review-benchmark .rb-hero .rb-between {
+    flex-wrap: wrap;
+  }
+  .review-benchmark .rb-refs .rb-divider {
+    display: none;
+  }
+}
+@media (max-width: 950px) {
+  .review-benchmark .rb-grid {
+    grid-template-columns: 1fr;
+  }
+  .review-benchmark .rb-intro {
+    margin: 22px 0;
+  }
+  .review-benchmark h1 {
+    font-size: 28px;
+  }
+  .review-benchmark .rb-empty {
+    min-height: 285px;
+  }
+  .review-benchmark .rb-grid article {
+    order: 2;
+  }
+  .review-benchmark .rb-refs code {
+    width: 100%;
+  }
+}
+.review-benchmark .rb-live {
+  background: var(--wash);
+  border-left: 2px solid var(--accent);
+  color: var(--accent);
+  margin-top: 15px;
+  padding: 12px;
+  border-radius: 5px;
+  font-size: 13px;
+}
+.review-benchmark .rb-live small {
+  display: block;
+  margin: 6px 0 0 25px;
+}
+
+.light .review-benchmark .rb-primary,
+.light .review-benchmark .rb-chosen i {
+  background: var(--bright);
+}
+.light .review-benchmark .rb-alert {
+  background: #fff7e4;
+  border-color: #decda8;
+}
+.light .review-benchmark .rb-diagram b {
+  color: var(--bright);
+}
+.review-benchmark .rb-selector {
+  display: grid;
+  gap: 12px;
+  font-weight: 590;
+  font-size: 17px;
+  margin-bottom: 20px;
+}
+.review-benchmark select {
+  width: 100%;
+  min-width: 0;
+  padding: 11px;
+  font-size: 14px;
+  font-weight: 450;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+}
+.review-benchmark .rb-pr {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 20px;
+  color: var(--soft);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.review-benchmark .rb-disclosure {
+  margin: 0 0 12px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.review-benchmark .rb-disclosure strong {
+  display: block;
+  color: var(--fg);
+  margin-bottom: 3px;
+}
+.review-benchmark .rb-snapshot {
+  overflow-wrap: anywhere;
+}
+.review-benchmark .rb-refs {
+  flex-wrap: wrap;
+}

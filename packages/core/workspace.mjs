@@ -265,7 +265,7 @@ export function fetchReviewedHead(repo, head, remote = reviewRemote(repo)) {
   if (git(repo, 'rev-parse', head + '^{commit}') !== head) throw Error('Reviewed commit unavailable.')
 }
 
-export function launch({ id, text, request, preview, history = [], autoPush = false }) {
+export function launch({ id, text, request, preview, engine, history = [], autoPush = false }) {
   const { fix, ...expected } = preview
   const routing = plan(id, text, fix?.reported ? fix.target : undefined)
   if (
@@ -298,6 +298,7 @@ export function launch({ id, text, request, preview, history = [], autoPush = fa
     live: routing.write,
     options: { push: routing.push, nuget: true },
     uiRequest: request,
+    engine,
     remediation,
     previous: routing.target ? priorReview(id, routing.target, history) : undefined,
   })

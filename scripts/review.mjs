@@ -20,9 +20,41 @@ const relatedNumber =
 const local = /\b(?:local(?:ly|e|a)?|working tree|worktree|uncommitted|staged|checkout)\b/
 const findings = /\b(?:findings?|observations?|feedback|review comments?|observati\w*|constatari\w*)\b/
 
+// A short report of completed fixes can be a follow-up without a review verb.
+// Match the whole statement so questions, negation and quoted examples stay out.
+export function reportsResolution(text) {
+  const s = normalized(text)
+    .trim()
+    .replace(/[.!]+$/, '')
+    .replace(/\s+/g, ' ')
+  const english = s
+    .replace(
+      /^(?:(?:the )?(?:author|developer|user|dev)|they|i|we) (?:has |have )?(?:fixed|addressed|resolved) /,
+      '',
+    )
+    .replace(/ (?:are|were|have been) (?:fixed|addressed|resolved)$/, '')
+  if (english !== s)
+    return /^(?:all (?:of )?)?(?:(?:the|your|my|these|those|previous|remaining|review|\d+) )*(?:observations?|findings?|comments?|feedback)$/.test(
+      english,
+    )
+  const romanian = s
+    .replace(
+      /^(?:(?:autorul|developerul|dezvoltatorul|utilizatorul) )?(?:a|am|au) (?:rezolvat|corectat|remediat|reparat) /,
+      '',
+    )
+    .replace(/ (?:sunt|au fost) (?:rezolvate|corectate|remediate|reparate)$/, '')
+  return (
+    romanian !== s &&
+    /^(?:toate )?(?:observatiile|constatarile|comentariile)(?: tale| anterioare| din review)?$/.test(romanian)
+  )
+}
+
 export function followsFindings(text) {
   const s = normalized(text)
-  return findings.test(s) && /review|revizui|verific|check|retest/.test(s) && !local.test(s)
+  return (
+    !local.test(s) &&
+    ((findings.test(s) && /review|revizui|verific|check|retest/.test(s)) || reportsResolution(s))
+  )
 }
 
 export function requiresComparison(text) {

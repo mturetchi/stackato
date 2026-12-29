@@ -4,6 +4,10 @@ Talk to [The BMad Agent](docs/BMAD.md) in English or Romanian. Name one project 
 
 Open [Metrics](docs/METRICS.md) for project and agent performance, verification, token consumption and local correctness ratings.
 
+In Chat, [choose Hermes or Codex Native](docs/UI.md#choosing-the-execution-engine) beside **Auto route**. Every assigned agent uses the chosen engine through the existing Hermes workflow.
+
+Open [Review benchmark](docs/LAB.md) below **Metrics** in the same workspace to compare Codex Native and Hermes on synthetic BMAD reviews or a selected Bitbucket PR.
+
 Projects with a local quality policy use the [engineering quality pilot](docs/QUALITY.md). Follow each acceptance criterion, QA result and review decision in **Changes & review**.
 
 ## Start here
