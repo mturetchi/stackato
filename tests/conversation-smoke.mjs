@@ -234,6 +234,36 @@ try {
   await page.getByText('Review local changes', { exact: true }).click()
   assert.match(await input.inputValue(), /Review the latest changes/)
   await projectButton('AlphaSample').click()
+  const previewConflict = async (route) => {
+    const { text } = route.request().postDataJSON()
+    if (!text.startsWith('Resolve merge conflicts')) return route.continue()
+    const prId = Number(text.split('/').at(-1))
+    return route.fulfill({
+      json: {
+        resolveConflicts: true,
+        conflictTarget: { prId },
+        write: true,
+        push: false,
+        suggested: 'build',
+      },
+    })
+  }
+  await page.route('**/api/projects/*/preview', previewConflict)
+  await page.getByRole('button', { name: /Resolve merge conflicts/ }).click()
+  await page.getByText('Choose a PR to check for conflicts.', { exact: false }).waitFor()
+  assert.equal(await page.getByText('Review local changes', { exact: true }).count(), 0)
+  await page.getByRole('button', { name: /Check timing 39/ }).click()
+  assert.equal(await input.inputValue(), 'Resolve merge conflicts for this pull request.')
+  await page.getByText('Confirm before edits').waitFor()
+  await page.getByText('Resolve merge conflicts · PR #39', { exact: false }).waitFor()
+  await page.getByTitle('Change pull request').click()
+  await page.getByRole('button', { name: 'Load more' }).click()
+  await page.getByRole('button', { name: /Check timing 40/ }).click()
+  await page.getByText('Resolve merge conflicts · PR #40', { exact: false }).waitFor()
+  await page.getByLabel('Remove pull request').click()
+  assert.equal(await input.inputValue(), '')
+  assert.equal(launches.length, 0)
+  await page.unroute('**/api/projects/*/preview', previewConflict)
   await input.fill('Verifică logica.')
   await page.getByRole('button', { name: /Review code/ }).click()
   await page.getByRole('button', { name: /Check timing 39/ }).click()
@@ -803,6 +833,7 @@ try {
   assert.equal(grants[2].push, false)
   const publishes = []
   let sameBranch = false
+  let conditional = false
   const commit = 'e'.repeat(40)
   ws.run = async (job, data) => {
     if (job === 'publish') {
@@ -821,10 +852,18 @@ try {
       review: { verdict: 'approve', findings: [], checks: [], limits: [], evidence: [], at },
       cards: result.cards.map((c) => ({ ...c, status: 'done' })),
       commits: ['eeeeeeee Repair fixture'],
+      mergeComparison: conditional
+        ? {
+            status: 'known',
+            digest: 'c'.repeat(64),
+            known: [{ case: 'aaa', test: 'Existing failure', status: 'fail', check: 'registered' }],
+          }
+        : undefined,
       deliveryPlan: publishes.length
         ? undefined
         : {
             commit,
+            comparison: conditional ? 'c'.repeat(64) : undefined,
             branch: sameBranch ? 'example' : 'codex/example',
             base: 'b'.repeat(40),
             count: 1,
@@ -857,6 +896,20 @@ try {
   assert.equal(publishes.length, 1)
   assert.equal(publishes[0].destination, 'pr')
   assert.equal(publishes[0].digest, 'a'.repeat(64))
+  assert.equal(publishes[0].acceptComparison, undefined)
+  publishes.length = 0
+  conditional = true
+  await page.reload()
+  await page.getByRole('button', { name: 'Accept known failures & push' }).click()
+  const modal = page.getByRole('dialog')
+  const confirmKnown = modal.getByRole('button', { name: 'Confirm push' })
+  assert.equal(await confirmKnown.isDisabled(), true)
+  await modal.getByRole('checkbox').check()
+  await confirmKnown.click()
+  await page.getByText('Pushed to origin/example').waitFor()
+  assert.equal(publishes.length, 1)
+  assert.equal(publishes[0].destination, 'pr')
+  assert.equal(publishes[0].acceptComparison, 'c'.repeat(64))
   ws.run = priorRun
   console.log('Explicit single-round authorization from a blocked review passed.')
   // A failed re-review must not borrow an older card, report or activity panel.
@@ -1153,6 +1206,174 @@ try {
   assert.equal(resumed, 1)
   await page.unrouteAll()
   console.log('Blocked review keeps preliminary notes separate and resumes only the same read-only card.')
+  const mergeRequest = {
+    ...originalRow,
+    canPrepareFix: false,
+    text: 'Resolve merge conflicts for this pull request.',
+    plan: {
+      suggested: 'build',
+      resolveConflicts: true,
+      roles: ['orchestrator', 'developer', 'reviewer'],
+      head: commit,
+      write: true,
+      autoPush: true,
+      fix: {
+        target: { prId: 82 },
+        head: commit,
+        source: 'feature',
+        destination: 'main',
+        destinationHead: 'b'.repeat(40),
+        sameBranch: true,
+        merge: true,
+        count: 0,
+        conflicts: ['src/shipping.ts'],
+      },
+    },
+  }
+  let mergeResumes = 0
+  await page.route('**/api/conversations/' + saved.id, (route) =>
+    route.fulfill({ json: { messages: [], requests: [mergeRequest], stream: '' } }),
+  )
+  await page.route('**/api/tasks/' + mergeRequest.card, (route) =>
+    route.fulfill({
+      json: {
+        workflow: 'task',
+        head: commit,
+        branch: 'feature',
+        write: true,
+        push: true,
+        stale: false,
+        required: ['unit'],
+        results: {
+          unit: {
+            name: 'unit',
+            role: 'developer',
+            outcome: 'stale',
+            selected: 12,
+            passed: 8,
+            failed: 3,
+            notRun: 1,
+            diagnostic: 'Runner changed.',
+          },
+        },
+        commits: [],
+        checkpoints: [],
+        files: [],
+        cards: [
+          {
+            id: mergeRequest.card,
+            root: mergeRequest.card,
+            role: 'orchestrator',
+            status: mergeResumes ? 'running' : 'blocked',
+            result: 'Cannot load pinned source.',
+          },
+        ],
+      },
+    }),
+  )
+  await page.route('**/api/tasks/' + mergeRequest.card + '/resume', (route) => {
+    assert.deepEqual(route.request().postDataJSON(), { allowWrite: true, push: true })
+    mergeResumes++
+    return route.fulfill({ json: { ok: true } })
+  })
+  await page.reload()
+  await page.getByRole('heading', { name: 'Resolve merge conflicts', exact: true }).waitFor()
+  await page.getByText('8 passed · 3 failed · 1 not run').waitFor()
+  await page.getByText('Runner changed.').waitFor()
+  await page.getByText('Conflicted files · 1').click()
+  await page.getByText('src/shipping.ts', { exact: true }).waitFor()
+  assert.equal(await page.getByText(/0 review findings attached/).count(), 0)
+  const resumeMerge = page.getByRole('button', { name: 'Resume conflict resolution', exact: true })
+  await resumeMerge.click()
+  await page.getByText(/Stackato will push to origin\/feature/).waitFor()
+  assert.equal(mergeResumes, 0)
+  await page.getByRole('button', { name: 'Confirm resume', exact: true }).click()
+  await resumeMerge.waitFor({ state: 'detached' })
+  assert.equal(mergeResumes, 1)
+  await page.unrouteAll()
+  console.log(
+    'Blocked conflict intake preserves the PR, reveals conflict paths and requires confirmation to resume.',
+  )
+  const mergeOwner = 'demo-alpha~t_merge'
+  let repair = false
+  const transfer = []
+  await page.route('**/api/conversations/' + saved.id, (route) =>
+    route.fulfill({ json: { messages: [], requests: [mergeRequest], stream: '' } }),
+  )
+  await page.route('**/api/tasks/' + mergeRequest.card, (route) =>
+    route.fulfill({
+      json: {
+        workflow: 'build',
+        head: commit,
+        branch: 'feature',
+        write: true,
+        push: false,
+        stale: false,
+        cards: [
+          {
+            id: mergeOwner,
+            root: mergeRequest.card,
+            role: transfer.length ? (repair ? 'qa' : 'reviewer') : 'developer',
+            status: transfer.length ? 'review' : 'blocked',
+            result: 'Verification failed.',
+          },
+        ],
+        mergeReview: transfer.length
+          ? undefined
+          : { key: mergeOwner, run: 9, fingerprint: 'a'.repeat(64), next: repair ? 'qa' : undefined },
+        mergeComparison: {
+          kind: repair ? 'fix' : 'merge',
+          status: 'known',
+          digest: 'c'.repeat(64),
+          commit,
+          known: [{ check: 'unit', case: '123', test: 'Example.Failure', status: 'fail' }],
+          suites: [
+            {
+              name: 'unit',
+              counts: (repair ? ['a', 'b'] : ['a', 'b', 'c']).map((c) => ({
+                revision: c.repeat(40),
+                passed: 11,
+                failed: 1,
+                notRun: 0,
+              })),
+            },
+          ],
+        },
+        required: ['unit'],
+        results: {},
+        commits: [],
+        checkpoints: [],
+        files: [],
+      },
+    }),
+  )
+  await page.route('**/api/tasks/' + mergeOwner + '/merge-review', (route) => {
+    transfer.push(route.request().postDataJSON())
+    return route.fulfill({ json: { ok: true } })
+  })
+  await page.reload()
+  const startReview = page.getByRole('button', { name: 'Start independent review' })
+  await startReview.click()
+  assert.equal(transfer.length, 0)
+  await page.getByRole('button', { name: 'Review this commit' }).click()
+  await startReview.waitFor({ state: 'detached' })
+  assert.deepEqual(transfer, [
+    { confirm: true, run: 9, fingerprint: 'a'.repeat(64), comparison: 'c'.repeat(64) },
+  ])
+  assert.equal(await page.getByRole('button', { name: /Accept known failures|Update PR/ }).count(), 0)
+  repair = true
+  transfer.length = 0
+  await page.reload()
+  const startQA = page.getByRole('button', { name: 'Continue to independent QA' })
+  await startQA.click()
+  assert.equal(transfer.length, 0)
+  await page.getByRole('button', { name: 'Start QA' }).click()
+  await startQA.waitFor({ state: 'detached' })
+  assert.deepEqual(transfer, [
+    { confirm: true, run: 9, fingerprint: 'a'.repeat(64), comparison: 'c'.repeat(64), next: 'qa' },
+  ])
+  await page.unrouteAll()
+  console.log('Independent merge review binds to the developer run and cannot publish before approval.')
   const misrouted = {
     ...originalRow,
     canPrepareFix: false,

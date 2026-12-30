@@ -52,6 +52,7 @@ export function PullRequests({
   project,
   name,
   current,
+  resolve = false,
   close,
   select,
   local,
@@ -59,6 +60,7 @@ export function PullRequests({
   project: string
   name: string
   current?: number
+  resolve?: boolean
   close: () => void
   select: (pr: PullRequest) => void
   local?: () => void
@@ -80,7 +82,7 @@ export function PullRequests({
     ),
   )
   return (
-    <Modal title="Choose a pull request" close={close}>
+    <Modal title={resolve ? 'Resolve merge conflicts' : 'Choose a pull request'} close={close}>
       <div className="pr-picker">
         <div className="row">
           <span>{name} · Open pull requests</span>
@@ -88,6 +90,12 @@ export function PullRequests({
             <RefreshCw className={list.isFetching ? 'spin' : ''} /> Refresh
           </Button>
         </div>
+        {resolve && (
+          <p className="text-xs text-muted">
+            Choose a PR to check for conflicts. After confirmation, Developer merges the destination into the
+            source branch in an isolated checkout. The PR stays open.
+          </p>
+        )}
         <input
           autoFocus
           aria-label="Search pull requests"

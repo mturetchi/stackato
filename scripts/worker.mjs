@@ -1,3 +1,6 @@
+import {reviewFix} from './merge-suite.mjs'
+import {bindFixComparison,canCompare,mergeReceipt,mergeReport} from './merge-evidence.mjs'
+import {startComparison} from './merge-job.mjs'
 import {validateDiscussion} from '../packages/core/discussion.mjs'
 import {fileDigest} from './review.mjs'
 import { profiles, profileFor } from './core.mjs'
@@ -37,13 +40,15 @@ function transition(info,state,actor,name,args){
   if(name==='kanban_request_review'){
     if(role!=='developer'||!info.write||args.reviewer!=='bmad-code-review')
       throw Error('Developer must request independent review from bmad-code-review.')
-    gate(info,state,actor)
+    const merge=canCompare(info,state,actor)
+    if(merge) startComparison(info)
+    else gate(info,state,actor)
     if(info.push&&(git(checkout(info),'rev-parse','HEAD')===info.head||git(checkout(info),'status','--porcelain')))
       throw Error('Commit the requested changes and leave a clean tree before requesting push review.')
     const components=info.checkout?git(checkout(info),'diff','--name-only',info.head,'--').split('\n'):[]
     const risk=state.corrections?'Candidate returned after corrections':state.escalations?.[card]
     pinModel(info,card,modelFor({...info,components},'reviewer',risk),run)
-    state.handoff={card,run,fingerprint:state.fingerprint}
+    state.handoff={card,run,fingerprint:state.fingerprint,...(merge?{merge:true}:{})}
   }
   if(name==='kanban_request_changes'){
     if(role!=='reviewer'||info.cards[card]!=='developer')
@@ -65,7 +70,7 @@ function transition(info,state,actor,name,args){
       if(state.approval?.role!=='reviewer'||state.approval.fingerprint!==state.fingerprint)
         throw Error('Missing current independent approval. Block the report.')
       gate(info,state,state.approval)
-      if(info.push&&(state.delivery?.status!=='pushed'||state.delivery.commit!==state.approval.commit))
+      if(info.push&&!state.approval.comparison&&(state.delivery?.status!=='pushed'||state.delivery.commit!==state.approval.commit))
         throw Error('Reviewed delivery is incomplete. Block and report the missing push.')
     }
   }
@@ -98,19 +103,24 @@ function transition(info,state,actor,name,args){
   if(evidence.verdict!=='approve') throw Error('Request changes or block missing evidence.')
   if(info.write&&(state.handoff?.card!==card||state.handoff.run===run||
       state.handoff.fingerprint!==state.fingerprint)) throw Error('Missing independent handoff for this candidate.')
-  gate(info,state,actor)
+  const comparison=gate(info,state,actor)
   const {business,documentation,implementation,consumers}=evidence
   state.pending={...actor,fingerprint:state.fingerprint,business,documentation,implementation,consumers}
+  if(comparison)state.pending.comparison=comparison.digest
   if(info.checkout) state.pending.commit=git(checkout(info),'rev-parse','HEAD')
 }
 function landed(info,state,actor,name){
+  if(name==='kanban_request_review'&&(state.handoff?.merge||state.fixComparison)&&info.push){
+    info.push=false
+    save(file(info,'task.json'),info)
+  }
   if(info.pilot)recordAssessment(state,actor,name)
   if(name==='kanban_request_changes') state.corrections++
   if(name==='kanban_complete'&&state.pending?.run===actor.run&&state.pending.card===actor.card){
     state.approval=state.pending
     delete state.pending
     save(file(info,'state.json'),state)
-    if(info.push) deliver(info,state,actor.card)
+    if(info.push&&!state.approval.comparison) deliver(info,state,actor.card)
   }
   event(info,({kanban_complete:'task.completed',kanban_request_review:'review.requested',
     kanban_request_changes:'review.returned',kanban_block:'task.blocked'})[name],{...actor,fingerprint:state.fingerprint})
@@ -148,6 +158,17 @@ function perform({id,root,actor,kind,name,args,rg}){
       quality:viewQuality(info,state,actor),
       restricted:state.restricted,corrections:state.corrections,
       authorizedRework:state.rework?.card===card?state.rework:undefined}
+    if(state.fixComparison && ['qa','reviewer'].includes(role)){
+      result.autoPush=false
+      result.prVerification=mergeReport(info)
+      result.initialVerification=state.fixComparison.initial
+      result.comparisonInstructions='Use check by name for EACH suite. The trusted runner compared the committed candidate against the original PR. A known outcome means identical failures or skips on both revisions and is eligible for technical assessment only. Report those limitations. Compare initialVerification with the serialized rerun. Investigate any failures that did not recur and report uncertainty instead of claiming they are fixed. For any replayed case the original test passed separately but is missing from the committed suite. Inspect whether its replacement preserves coverage and report any gap. Independently exercise the fixes, follow quality.instructions and reassess all open IDs. Do not rerun the whole suite or change unrelated tests. Publication requires separate operator consent.'
+    }
+    if(role==='reviewer'&&state.handoff?.merge){
+      result.autoPush=false
+      result.mergeComparison=mergeReport(info)
+      result.mergeReviewInstructions='Independent technical review only. Compare the merge to BOTH parents and inspect the conflict resolution, tests, docs and consumers. Use check for each registered suite to inspect the isolated runner results. A known result means identical failures or skips on both parents and is eligible for technical approval only. New failures, incomplete or unavailable evidence require a block. Never change unrelated tests or push. Only the user can publish after review.'
+    }
     if(info.comparison?.discussion){
       const {available,count,threads,path}=info.comparison.discussion
       result.comparison={...info.comparison,discussion:{available,count,threads:threads.length,path}}
@@ -166,6 +187,14 @@ function perform({id,root,actor,kind,name,args,rg}){
       state.bmadCard=card
     }
   }else if(name==='assess'){
+    if(reviewFix(info)&&!args.assessment?.escalate&&canCompare(info,state,actor)){
+      const report=mergeReport(info)
+      if(!['known','clean'].includes(report?.status)){
+        state.deferredAssessment={...actor,fingerprint:state.fingerprint,data:args.assessment}
+        save(path,state)
+      }
+      bindFixComparison(info,state,actor)
+    }
     result=assess(info,state,actor,args.assessment,automaticCorrections)
   }else if(name==='escalate'){
     const why=safeText(args.note)
@@ -223,11 +252,19 @@ function perform({id,root,actor,kind,name,args,rg}){
     if(!required(id,info).includes(args.check)) throw Error('Unknown project check.')
     delete state.results[args.check]
     save(path,state)
-    result=verify(info,args.check,actor)
+    const comparison=(role==='reviewer'&&state.handoff?.merge)||(state.fixComparison&&['qa','reviewer'].includes(role))
+    result=comparison?mergeReceipt(info,state,actor,args.check):verify(info,args.check,actor)
+    if(role==='developer'&&info.remediation?.merge&&result.receipt.outcome!=='passed'){
+      result.next='For a committed resolution with nonempty registered checks, request independent review. Stackato compares the candidate with both parents. No automatic push on this path.'
+    }
     state.results[args.check]=result.receipt
+    if(canCompare(info,state,actor)){
+      if(reviewFix(info))result.next='Stackato is comparing this commit with the original PR. Submit your complete self-review with assess now. If pending, block for comparison. No reruns, unrelated edits or push.'
+      try{ startComparison(info) }catch{ result.next='Comparison unavailable. Block for runner assistance.' }
+    }
     event(info,'tests.afterRun',result.receipt)
     state.failedChecks??={}
-    state.failedChecks[card]=result.receipt.outcome==='passed'?0:(state.failedChecks[card]||0)+1
+    state.failedChecks[card]=['passed','known','clean'].includes(result.receipt.outcome)?0:(state.failedChecks[card]||0)+1
     if(state.failedChecks[card]===2){
       const why='Repeated verification failures'
       const choice=modelFor(info,role,why)

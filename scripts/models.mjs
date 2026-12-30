@@ -149,6 +149,7 @@ export function pinModel(info, card, selection, run) {
       card,
       run,
       previous: info.models?.[card],
+      nextSkill: run && info.cards[card] === 'developer' ? profileFor(selection.role) : undefined,
       board: board(info.id),
       workspace: info.workspace,
     })

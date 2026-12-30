@@ -4,7 +4,8 @@ import {homedir} from 'node:os'
 import {dirname,join} from 'node:path'
 import {spawnSync} from 'node:child_process'
 import {git,mkdir,tasks,readRegistry} from './core.mjs'
-import {reviewUrl} from './review.mjs'
+import {reviewUrl,matchesRevisions} from './review.mjs'
+import {fetchMergeTips,verifyMerge} from './conflicts.mjs'
 import {readPullRequest} from '../packages/hermes-client/atlassian.mjs'
 
 export const checkout=info=>info.checkout||info.workspace
@@ -44,7 +45,7 @@ export function sourcePR(info){
 
 // Linked worktrees share branch refs. Use a private local clone so the user
 // can keep the same branch open, including unpublished commits and edits.
-function cloneSource(repo,workspace,head,branch){
+function cloneSource(repo,workspace,head,branch,fix){
   git(repo,'clone','--local','--quiet','--no-checkout','--no-tags','--template=','--',repo,workspace)
   git(workspace,'remote','remove','origin')
   git(workspace,'remote','add','origin',git(repo,'remote','get-url','origin'))
@@ -52,6 +53,7 @@ function cloneSource(repo,workspace,head,branch){
     const value=spawnSync('git',['config','--local','--get',key],{cwd:repo,encoding:'utf8'})
     if(value.status===0) git(workspace,'config',key,value.stdout.trim())
   }
+  if(fix.merge) fetchMergeTips(workspace,repo,fix)
   git(workspace,'checkout','-q','--no-track','-B',branch,head,'--')
 }
 
@@ -74,7 +76,7 @@ export function repository(id,repo,head,options,storage=tasks){
   if(inPlace) mkdir(workspace)
   else {
     try {
-      if(fix) cloneSource(repo,workspace,head,branch)
+      if(fix) cloneSource(repo,workspace,head,branch,fix)
       else git(repo,'worktree','add','--quiet','-b',branch,workspace,head)
     }
     catch(err){rmSync(dir,{recursive:true,force:true});throw err}
@@ -131,6 +133,11 @@ export function checkSource(info, plan, lookup = readPullRequest) {
     !plan.base.startsWith(pr.head)
   )
     throw Error('The PR changed or closed. Review the latest revision before pushing.')
+  if(info.remediation.merge){
+    if(!matchesRevisions(pr,target,plan.base,info.remediation.destinationHead))
+      throw Error('The PR destination changed. Resolve conflicts against the latest revision.')
+    verifyTip(info,pr.destination,info.remediation.destinationHead,'The destination branch moved. Resolve conflicts again.')
+  }
   verifyTip(info,pr.source,plan.base,'The PR source moved. Review its latest revision first.')
 }
 
@@ -148,13 +155,16 @@ function verifyTip(info,branch,expected,error){
 }
 
 // Push only the reviewed commit, even if another process moves the local branch.
-export function pushApproved(info,state,card,destination=info.branch,lookup=readPullRequest){
+export function pushApproved(info,state,card,destination=info.branch,lookup=readPullRequest,acceptance){
   if(!info.checkout||info.cards[card]!=='developer'||state.approval?.card!==card||
      state.approval.role!=='reviewer'||state.approval.fingerprint!==state.fingerprint)
     throw Error('An independent approval of this Git candidate is required.')
+  if((state.handoff?.merge||state.fixComparison||state.approval.comparison)&&(!state.approval.comparison||state.approval.comparison!==acceptance))
+    throw Error('Explicit acceptance of this merge comparison is required.')
   validateCheckout(info)
   const repo=checkout(info)
   const fix=info.remediation
+  verifyMerge(info)
   let pr
   if(fix?.sameBranch||destination!==info.branch){
     if(!fix||fix.merged||destination!==fix.source) throw Error('Unrecognized push destination.')

@@ -21,6 +21,7 @@ import {
 } from 'lucide-react'
 import {
   Stamp,
+  CheckSummary,
   Glyph,
   Tool,
   Modal,
@@ -962,11 +963,22 @@ export function TaskPage({
               </div>
             )}
             {confirm && (
-              <Modal title="Resume implementation?" close={() => setConfirm(false)}>
-                <p>
-                  Developer has full host access, including the network, files and Git credentials.
-                  {detail.push ? ' Reviewed delivery to origin is enabled.' : ''}
-                </p>
+              <Modal
+                title={
+                  blocked?.role === 'reviewer' && detail.mergeComparison
+                    ? 'Resume independent review?'
+                    : 'Resume implementation?'
+                }
+                close={() => setConfirm(false)}
+              >
+                {blocked?.role === 'reviewer' && detail.mergeComparison ? (
+                  <p>Resume Code Review on this commit. Publishing requires separate confirmation.</p>
+                ) : (
+                  <p>
+                    Developer has full host access, including the network, files and Git credentials.
+                    {detail.push ? ' Reviewed delivery to origin is enabled.' : ''}
+                  </p>
+                )}
                 <Button className="mt-4" onClick={resume}>
                   Confirm resume
                 </Button>
@@ -993,7 +1005,7 @@ export function TaskPage({
                     <Badge status={r?.outcome || 'missing'} />
                   </div>
                   <Stamp at={r?.at} label="Checked" />
-                  {r?.diagnostic && <p className="warning">{r.diagnostic}</p>}
+                  {r && <CheckSummary receipt={r} />}
                   {r && (
                     <details>
                       <summary>
@@ -1019,7 +1031,13 @@ export function TaskPage({
                 </p>
               ))}
             <p>
-              Delivery · {detail.delivery?.status || (detail.push ? 'Pending review' : 'Local only')}{' '}
+              Delivery ·{' '}
+              {detail.delivery?.status ||
+                (detail.mergeComparison
+                  ? 'Manual confirmation required after review'
+                  : detail.push
+                    ? 'Pending review'
+                    : 'Local only')}{' '}
               {detail.delivery?.commit?.slice(0, 10)} {detail.delivery?.error}
             </p>
             <Stamp at={detail.delivery?.at} label="Delivery" />

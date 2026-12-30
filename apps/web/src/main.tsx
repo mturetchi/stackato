@@ -31,6 +31,7 @@ import {
   Database,
   FolderGit2,
   GitBranch,
+  GitMerge,
   GitPullRequest,
   History,
   LayoutGrid,
@@ -55,6 +56,8 @@ import {
 } from 'lucide-react'
 import {
   api,
+  CheckSummary,
+  Modal,
   Button,
   Tool,
   Glyph,
@@ -80,6 +83,7 @@ import { Projects } from './Projects'
 import './style.css'
 
 const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } })
+const conflictPrompt = 'Resolve merge conflicts for this pull request.'
 const reviewPrompt = 'Review this pull request against the business rules, documentation and tests.'
 const prompts = [
   [Bug, 'Investigate a bug', 'Trace unexpected behavior', 'Investigate why '],
@@ -96,6 +100,7 @@ const prompts = [
     'Validate the current build',
     'Verify the current build using the registered checks.',
   ],
+  [GitMerge, 'Resolve merge conflicts', 'Choose a PR and reconcile both branches', conflictPrompt],
 ] as const
 const nav = [
   ['chat', 'Chat', MessageSquare],
@@ -115,7 +120,7 @@ function Welcome({
   review,
 }: {
   name: string
-  review: () => void
+  review: (action: 'review' | 'conflict') => void
   choose: (text: string) => void
 }) {
   return (
@@ -127,7 +132,16 @@ function Welcome({
       </p>
       <div className="suggestions">
         {prompts.map(([Icon, title, subtitle, text]) => (
-          <button key={title} onClick={() => (Icon === GitPullRequest ? review() : choose(text))}>
+          <button
+            key={title}
+            onClick={() =>
+              Icon === GitPullRequest
+                ? review('review')
+                : Icon === GitMerge
+                  ? review('conflict')
+                  : choose(text)
+            }
+          >
             <span className="mini">
               <Icon size={18} strokeWidth={1.8} />
             </span>
@@ -170,6 +184,20 @@ function Preview({
     row.error === 'Atlassian MCP · Connect Atlassian in Settings, complete browser consent and retry.'
   const retry = prFailure || stage === 'setup'
   const blocked = cards.find((c) => c.status === 'blocked' || c.status === 'triage')
+  const [confirmMerge, setConfirmMerge] = useState(false)
+  const resumeMerge =
+    plan.fix?.merge &&
+    source &&
+    plan.write &&
+    detail?.write &&
+    detail.workflow === 'task' &&
+    detail.head === plan.fix.head &&
+    detail.branch === source &&
+    !detail.stale &&
+    blocked?.role === 'orchestrator' &&
+    blocked.status === 'blocked' &&
+    !blocked.stopped &&
+    blocked.id === row.card
   const resumeReview =
     blocked?.role === 'reviewer' &&
     blocked.status === 'blocked' &&
@@ -216,15 +244,16 @@ function Preview({
       }
     })
   }
-  function continueReview() {
-    if (busy || !resumeReview || !blocked) return
+  function continueTask() {
+    if (busy || !blocked || (!resumeReview && !(resumeMerge && confirmMerge))) return
     setBusy(true)
     action(async () => {
       try {
         await api('tasks/' + blocked.id + '/resume', {
-          allowWrite: false,
-          push: false,
+          allowWrite: !!resumeMerge,
+          push: !!(resumeMerge && detail?.push),
         })
+        setConfirmMerge(false)
         await Promise.all(
           ['detail', 'cards', 'conversations'].map((key) => client.invalidateQueries({ queryKey: [key] })),
         )
@@ -279,7 +308,13 @@ function Preview({
     <div className="box preview">
       <div className="row">
         <h3>
-          {plan.fix?.reported ? 'Fix reported defect' : plan.fix ? 'Fix findings' : pretty(plan.suggested)}
+          {plan.resolveConflicts
+            ? 'Resolve merge conflicts'
+            : plan.fix?.reported
+              ? 'Fix reported defect'
+              : plan.fix
+                ? 'Fix findings'
+                : pretty(plan.suggested)}
         </h3>
         <Badge
           status={
@@ -328,28 +363,53 @@ function Preview({
                 plan.fix.head.slice(0, 9)
               : plan.head.slice(0, 9)}
       </p>
-      {plan.fix && (
-        <p className="break-all">
-          {plan.fix.reported ? 'One user-reported defect. ' : plan.fix.count + ' review findings attached. '}
-          {plan.fix.merged ? (
-            <>
-              Developer will work on a new local branch from <strong>{plan.fix.destination}</strong>. No push
-              authorized.
-            </>
-          ) : source ? (
-            <>
-              Developer commits on <strong>{source}</strong>. Pushing updates PR #{plan.fix.target.prId}.
-            </>
-          ) : (
-            'The original PR branch stays unchanged.'
-          )}
-        </p>
+      {plan.fix?.merge ? (
+        <div className="mt-2 break-words">
+          <p>
+            Merge <strong>{plan.fix.destination}</strong> at {plan.fix.destinationHead?.slice(0, 9)} into{' '}
+            <strong>{source}</strong> at {plan.fix.head.slice(0, 9)}. The PR stays open. The destination
+            branch will not change.
+          </p>
+          <details className="mt-2" open={stage === 'confirm'}>
+            <summary>Conflicted files · {plan.fix.conflicts?.length}</summary>
+            <ul className="max-h-40 overflow-auto py-1 font-mono text-xs">
+              {plan.fix.conflicts?.map((path) => (
+                <li key={path}>{path}</li>
+              ))}
+            </ul>
+          </details>
+        </div>
+      ) : (
+        plan.fix && (
+          <p className="break-all">
+            {plan.fix.reported
+              ? 'One user-reported defect. '
+              : plan.fix.count + ' review findings attached. '}
+            {plan.fix.merged ? (
+              <>
+                Developer will work on a new local branch from <strong>{plan.fix.destination}</strong>. No
+                push authorized.
+              </>
+            ) : source ? (
+              <>
+                Developer commits on <strong>{source}</strong>. Pushing updates PR #{plan.fix.target.prId}.
+              </>
+            ) : (
+              'The original PR branch stays unchanged.'
+            )}
+          </p>
+        )
       )}
-      {(plan.autoPush || plan.push) && ['ready', 'launching', 'assigned', 'setup'].includes(stage) && (
-        <p>
-          Automatic push authorized for {source ? 'origin/' + source : 'the task branch'} after independent
-          approval.
-        </p>
+      {detail?.delivery?.status === 'pushed' ? null : detail?.mergeComparison || detail?.mergeReview ? (
+        <p>Automatic push paused. Publishing requires independent approval and a separate confirmation.</p>
+      ) : (
+        (plan.autoPush || plan.push) &&
+        ['ready', 'launching', 'assigned', 'setup'].includes(stage) && (
+          <p>
+            Automatic push authorized for {source ? 'origin/' + source : 'the task branch'} after independent
+            approval.
+          </p>
+        )
       )}
       <ReviewCoverage pr={comparison} />
       {comparison?.verification === 'mcp-revisions' && (
@@ -394,7 +454,7 @@ function Preview({
         </>
       )}
       {detail?.rework && <Rework key={detail.rework.run} detail={detail} action={action} />}
-      {blocked && !detail?.rework && (
+      {blocked && !detail?.rework && !detail?.mergeReview && (
         <div className="inset">
           <h3>
             {roleName(blocked.role)} {blocked.stopped ? 'stopped' : 'blocked'}
@@ -440,13 +500,58 @@ function Preview({
               ))}
             </details>
           )}
+          {plan.write &&
+            detail?.required?.map((name) => {
+              const check = detail.results[name]
+              return check && check.outcome !== 'passed' ? (
+                <div key={name} className="mt-3">
+                  <div className="row">
+                    <b>
+                      {name} ·{' '}
+                      {check.selected != null ? check.selected.toLocaleString() + ' tests' : 'Verification'}
+                    </b>
+                    <Badge status={check.outcome} />
+                  </div>
+                  <CheckSummary receipt={check} />
+                </div>
+              ) : null
+            })}
+          {resumeMerge && (
+            <>
+              <p className="my-2">Recheck both branch tips and continue the pending merge on this card.</p>
+              <Button disabled={busy} onClick={() => setConfirmMerge(true)}>
+                Resume conflict resolution
+              </Button>
+              {confirmMerge && (
+                <Modal
+                  title="Resume conflict resolution?"
+                  close={() => {
+                    if (!busy) setConfirmMerge(false)
+                  }}
+                >
+                  <p>
+                    PR #{plan.fix?.target.prId} · Merge {plan.fix?.destination} into {source} in the existing
+                    isolated checkout. Developer has full host access.
+                  </p>
+                  <p className="my-3">
+                    {detail.push
+                      ? 'After independent approval, Stackato will push to origin/' + source + '.'
+                      : 'No push authorized.'}
+                  </p>
+                  <Button disabled={busy} onClick={continueTask}>
+                    {busy ? 'Checking branches…' : 'Confirm resume'}
+                  </Button>
+                </Modal>
+              )}
+            </>
+          )}
           {resumeReview ? (
             <>
               <p className="my-2">
                 Continue on the same card at {detail.head.slice(0, 8)}. The reviewer will rerun checks and use
                 model tokens.
               </p>
-              <Button disabled={busy} onClick={continueReview}>
+              <Button disabled={busy} onClick={continueTask}>
                 {busy ? 'Resuming…' : 'Resume review on this snapshot'}
               </Button>
             </>
@@ -519,12 +624,14 @@ function App({ prefs }: { prefs: any }) {
   const [jump, setJump] = useState('')
   const [mode, setMode] = useState('auto')
   const [draft, setDraft] = useState('')
-  const [prOpen, setPrOpen] = useState(false)
-  const [pr, setPr] = useState<PullRequest | null>(null)
+  const [prOpen, setPrOpen] = useState<false | 'review' | 'conflict'>(false)
+  const [pr, setPr] = useState<(PullRequest & { resolve?: boolean }) | null>(null)
   const [engine, setEngine] = useState<'hermes' | 'codex'>(() =>
     localStorage.getItem('stackato.engine') === 'codex' ? 'codex' : 'hermes',
   )
-  const request = pr ? (draft.trim() || reviewPrompt) + '\n' + pr.url : draft.trim()
+  const request = pr
+    ? (draft.trim() || (pr.resolve ? conflictPrompt : reviewPrompt)) + '\n' + pr.url
+    : draft.trim()
   const [debounced, setDebounced] = useState('')
   useEffect(() => {
     const timer = setTimeout(() => setDebounced(request), 350)
@@ -636,6 +743,7 @@ function App({ prefs }: { prefs: any }) {
     refetchOnWindowFocus: true,
     refetchInterval: (q) => {
       const task = q.state.data
+      if (task?.mergeComparison?.status === 'running') return 5000
       if (task?.cards.some((c) => ['ready', 'review', 'running'].includes(c.status))) return 5000
       // Hermes can write the final token counters after the card completes.
       return task?.models?.some((m) => m.ended && Date.now() - m.ended < 60000) ? 15000 : false
@@ -722,6 +830,10 @@ function App({ prefs }: { prefs: any }) {
     if (sending || active || !request) return
     if (request.length > 10000) {
       setError('Shorten the request to fit the pull request link.')
+      return
+    }
+    if (pr?.resolve && mode !== 'chat' && !preview?.resolveConflicts && !proposal.error) {
+      setError('Start your request with “Resolve merge conflicts” and wait for the preview.')
       return
     }
     if (showPreview && proposal.error) {
@@ -880,7 +992,7 @@ function App({ prefs }: { prefs: any }) {
       <>
         <div className="transcript" ref={chat.viewport}>
           {!conversation ? (
-            <Welcome name={selected?.name || project} choose={choose} review={() => setPrOpen(true)} />
+            <Welcome name={selected?.name || project} choose={choose} review={setPrOpen} />
           ) : !data ? (
             <Empty>{thread.isPending ? 'Opening conversation…' : 'Conversation unavailable'}</Empty>
           ) : (
@@ -1031,7 +1143,14 @@ function App({ prefs }: { prefs: any }) {
               <div className="warning px-4 pt-3 text-xs">
                 {proposal.error.message}
                 {proposal.error.message.startsWith('Choose a pull request') && (
-                  <Button variant="secondary" size="sm" className="ml-2" onClick={() => setPrOpen(true)}>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="ml-2"
+                    onClick={() =>
+                      setPrOpen(proposal.error.message.includes('merge conflicts') ? 'conflict' : 'review')
+                    }
+                  >
                     <GitPullRequest /> Choose PR
                   </Button>
                 )}
@@ -1039,34 +1158,56 @@ function App({ prefs }: { prefs: any }) {
             )}
             {preview && (preview.write || preview.target || mode === 'task') && (
               <div className="px-4 pt-3 text-xs leading-5 opacity-80">
-                {preview.reportedTarget
-                  ? 'Fix reported defect · PR #' + preview.reportedTarget.prId
-                  : preview.reviewFix
-                    ? 'Fix findings'
-                    : pretty(preview.suggested)}{' '}
+                {preview.resolveConflicts
+                  ? 'Resolve merge conflicts · PR #' + preview.conflictTarget?.prId
+                  : preview.reportedTarget
+                    ? 'Fix reported defect · PR #' + preview.reportedTarget.prId
+                    : preview.reviewFix
+                      ? 'Fix findings'
+                      : pretty(preview.suggested)}{' '}
                 · {preview.write ? 'Edits and commits' : 'Read only'}
                 {preview.target && ' · Atlassian MCP · PR #' + preview.target.prId + ' · Latest revision'}
                 {preview.push ? ' · Reviewed push' : ''}
                 {preview.write ? ' · Confirmation required' : ''}
               </div>
             )}
+            {pr?.resolve && mode === 'chat' && (
+              <div className="px-4 pt-3 text-xs">
+                Chat only will discuss the PR without starting work.{' '}
+                <button type="button" className="underline" onClick={() => setMode('auto')}>
+                  Switch to Auto route
+                </button>
+              </div>
+            )}
+            {pr?.resolve && mode !== 'chat' && showPreview && preview && !preview.resolveConflicts && (
+              <p className="warning px-4 text-xs">
+                Start your request with “Resolve merge conflicts” or remove the attached PR.
+              </p>
+            )}
+            {sending && pr?.resolve && (
+              <p role="status" className="px-4 text-xs">
+                Checking both branch tips and identifying conflicting files…
+              </p>
+            )}
             {pr && (
               <div className="pr-selected">
                 <button
                   type="button"
                   disabled={sending}
-                  onClick={() => setPrOpen(true)}
+                  onClick={() => setPrOpen(pr.resolve ? 'conflict' : 'review')}
                   title="Change pull request"
                 >
                   <GitPullRequest size={16} />
-                  <b>#{pr.id}</b>
+                  <b>
+                    {pr.resolve ? 'Resolve conflicts · ' : ''}#{pr.id}
+                  </b>
                   <span className="truncate">{pr.title}</span>
                   <ChevronDown size={14} />
                 </button>
                 <button
                   aria-label="Remove pull request"
                   disabled={sending}
-                  onClick={() => choose(draft === reviewPrompt ? '' : draft)}
+                  onClick={() => choose(draft === reviewPrompt || draft === conflictPrompt ? '' : draft)}
                 >
                   <X size={15} />
                 </button>
@@ -1123,9 +1264,11 @@ function App({ prefs }: { prefs: any }) {
                   <ShieldCheck size={14} />
                   {mode === 'chat'
                     ? 'No assignments'
-                    : pr || preview?.target
-                      ? 'Read-only review'
-                      : 'Ask before edits'}
+                    : pr?.resolve || preview?.resolveConflicts
+                      ? 'Confirm before edits'
+                      : pr || preview?.target
+                        ? 'Read-only review'
+                        : 'Ask before edits'}
                 </span>
               </div>
               {turn ? (
@@ -1144,7 +1287,12 @@ function App({ prefs }: { prefs: any }) {
                   aria-label="Send request"
                   title="Send request"
                   onClick={send}
-                  disabled={!request || sending || active}
+                  disabled={
+                    !request ||
+                    sending ||
+                    active ||
+                    (!!pr?.resolve && mode !== 'chat' && !preview?.resolveConflicts)
+                  }
                 >
                   {sending ? <LoaderCircle className="spin" /> : <ArrowUp size={19} strokeWidth={2.4} />}
                 </Button>
@@ -1444,11 +1592,27 @@ function App({ prefs }: { prefs: any }) {
           name={selected?.name || project || 'Projects'}
           current={pr?.id}
           close={() => setPrOpen(false)}
-          local={() => choose(prompts[1][3])}
+          resolve={prOpen === 'conflict'}
+          local={prOpen === 'conflict' ? undefined : () => choose(prompts[1][3])}
           select={(item) => {
-            setPr(item)
+            const resolve = prOpen === 'conflict'
+            setPr({ ...item, resolve })
             setPrOpen(false)
-            if (!draft.trim() || draft === prompts[1][3]) setDraft(reviewPrompt)
+            if (resolve) {
+              if (
+                !pr?.resolve &&
+                !draft.trim().startsWith(conflictPrompt) &&
+                !proposal.error?.message.includes('resolve merge conflicts')
+              ) {
+                setDraft(
+                  conflictPrompt +
+                    (draft.trim() && draft !== reviewPrompt && draft !== prompts[1][3]
+                      ? '\n' + draft.trim()
+                      : ''),
+                )
+              }
+            } else if (pr?.resolve || !draft.trim() || draft === conflictPrompt || draft === prompts[1][3])
+              setDraft(reviewPrompt)
             requestAnimationFrame(() => input.current?.focus())
           }}
         />

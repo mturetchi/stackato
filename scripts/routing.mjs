@@ -35,6 +35,7 @@ export function intent(id,project,request){
   const hypothetical=/[?`"“”]|\b(?:if|daca|example|exemplu|pretend|suppose|hypothetical|would|could|how to|cum sa|preview|simulate|dry run)\b/.test(text)
   const denied=/\b(?:do not|don['’]?t|never|without|no|nu|fara|avoid|skip|except|only|doar|read[- ]only)\b/
   const edit=/^(?:implement|fix|solve|resolve|repair|refactor|modify|update|add|create|remove|change|write|edit|upgrade|implement(?:eaza|ezi)|repara|repari|rezolva|rezolvi|corecteaza|adauga|modifica|actualizeaza|scrie|refactorizeaza)\b/
+  const conflicts=(pr||/\b(?:git|merge|pr|pull request)\b/.test(text))&&any(/^(?:(?:resolve|fix|solve)\s+(?:(?:the|all|these|git|pr|merge)\s+)*conflicts?|(?:rezolva|rezolvi|repara|solutioneaza)\s+(?:(?:toate|aceste)\s+)*conflict(?:ul|ele|e)(?:\s+de\s+merge)?)\b/)
   const reviewFix=any(/^(?:fix|repair|address|resolve|implement|apply|repara|rezolva|corecteaza|aplica|implementeaza)\s+(?:(?:all|of|the|those|these|your|above|previous|remaining|toate|aceste|acele|\d+)\s+)*(?:(?:review\s+)?(?:observations?|findings?)|review (?:comments?|feedback)|observati(?:i|ile|a)|constatari(?:le)?|comentariile din review)\b/)
   const publish=/^(?:push|publish|fa push|faci push|da push|publica)(?:\s+(?:(?:the |these )?(?:reviewed |approved )?(?:changes?|branch|commit|code)|codul|modificarile))?(?:\s+(?:to |pe |la |in )?(?:origin|github))?(?:\s+(?:after (?:independent )?(?:review|approval)|dupa (?:review|aprobare)))?$/
   const noEdit=/\b(?:do not|don['’]?t|never|without|no|nu|fara|avoid|skip|only|doar|read[- ]only)\b(?!\s+(?:push|publish|fa push|publica)\b)/
@@ -43,18 +44,19 @@ export function intent(id,project,request){
   const permissions=!finding?text:text
     .replace(/\b(?:only|doar)\s+(?:one|two|three|un|o|doi|doua|\d+)\b/g,'')
     .replace(/\b(?:without (?:high|excessive) (?:usage of tokens|token usage)|without (?:using|spending) (?:too )?many tokens|fara (?:consum mare de|a consuma multi) tokeni)\b/g,'')
-  const write=!hypothetical&&(any(edit)||reviewFix||!!finding)&&!noEdit.test(permissions)
+  const write=!hypothetical&&(any(edit)||reviewFix||conflicts||!!finding)&&!noEdit.test(permissions)
   const push=write&&!denied.test(text)&&!finding&&any(publish)
   let suggested='investigate'
-  if(write) suggested=finding||reviewFix||/bug|regres|defect|fix|solve|rezolva|error|eroare|repar|delayed|intarzi|corecte/.test(text)?'fix-bug':'implement-feature'
+  if(write&&conflicts) suggested='build'
+  else if(write) suggested=finding||reviewFix||/bug|regres|defect|fix|solve|rezolva|error|eroare|repar|delayed|intarzi|corecte/.test(text)?'fix-bug':'implement-feature'
   else if(/\b(plan|planifica|planificare|strategie)\b/.test(text)) suggested='plan-task'
   else if(/review|revizui|revedere/.test(text)) suggested='review-change'
   else if(/\b(?:test\w*|verif\w*|validat\w*|validez\w*|valida\w*)\b/.test(text)) suggested='verify-change'
   else if(/design|\bux\b|interfata/.test(text)) suggested='design'
   else if(/requirement|cerinte|business rule|reguli/.test(text)) suggested='requirements'
   else if(/pipeline|deploy|diagnos|diagnost|infrastructure|build/.test(text)) suggested='diagnose'
-  const allowed=write?['fix-bug','implement-feature','build']:
+  const allowed=write&&conflicts?['build']:write?['fix-bug','implement-feature','build']:
     ['investigate','requirements','design','diagnose','plan-task','verify-change','review-change']
   if(pr&&!write) return {suggested:'review-change',allowed:['review-change'],write:false,push:false}
-  return {suggested,allowed,write,push,...(write&&reviewFix?{reviewFix:true}:{})}
+  return {suggested,allowed,write,push,...(write&&conflicts?{resolveConflicts:true}:{}),...(write&&!conflicts&&reviewFix?{reviewFix:true}:{})}
 }

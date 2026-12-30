@@ -328,14 +328,15 @@ export function assess(info, state, actor, data, limit) {
       (f) => f.status === 'open' && (record.added.includes(f.id) || unresolved.some((r) => r.id === f.id)),
     )
     if (!blockers.length) {
-      gate(info, state, actor)
+      const comparison = gate(info, state, actor)
+      if (comparison) record.comparison = comparison.digest
       requireThat(
         state.probe?.run === run && state.probe.fingerprint === fingerprint,
         'Exercise this candidate with a successful workspace probe before submitting evidence.',
       )
       record.checks = Object.values(state.results)
         .filter((r) => r.run === run && r.card === card && r.fingerprint === fingerprint)
-        .map(({ name, selected, outcome }) => ({ name, selected, outcome }))
+        .map(({ name, selected, outcome }) => ({ name, selected, outcome: comparison?.status ?? outcome }))
       if (role === 'qa') {
         requireThat(
           state.probe.selected > 0,
@@ -372,7 +373,9 @@ export function assess(info, state, actor, data, limit) {
         ? 'kanban_block with kind needs_input, remaining IDs and reproductions. One more round requires user consent.'
         : next === 'approve'
           ? 'kanban_complete with verdict approve and independent evidence for business, documentation, implementation and consumers.'
-          : 'kanban_request_review with reviewer=' + profileFor(next) + ' and a concise summary of the handoff.',
+          : 'kanban_request_review with reviewer=' +
+            profileFor(next) +
+            ' and a concise summary of the handoff.',
   }
 }
 export function assessment(state, actor) {
@@ -394,7 +397,11 @@ export function recordAssessment(state, actor, name) {
   if (name === 'kanban_block' && record.next !== 'block') return
   if (record.phase === 'self-review')
     state.handoff = { card: actor.card, run: actor.run, fingerprint: state.fingerprint }
-  if (record.next === 'developer' && !record.consultation) state.corrections++
+  if (record.next === 'developer') {
+    if (!record.consultation) state.corrections++
+    delete state.fixComparison
+    delete state.deferredAssessment
+  }
   if (record.findings) {
     q.findings = record.findings
     delete record.findings

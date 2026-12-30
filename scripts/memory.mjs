@@ -29,11 +29,11 @@ export function safeText(value){
     throw Error('Provide a short sanitized English note without secrets.')
   return value.trim()
 }
-function sources(id,revision,workspace){
+function sources(id,revision,{comparison,workspace,checkout}={}){
   const {repo,brief}=project(id)
   const files=new Map([['@project',digest(brief)]])
-  if(workspace){
-    // PR commits live only in the temporary import. Hash the filtered files for source validation.
+  if(comparison&&workspace){
+    // Filtered read-only snapshots have no commit history.
     for(const path of git(workspace,'ls-files','-co','--exclude-standard','-z').split('\0').filter(Boolean)){
       const candidate=join(workspace,path)
       try {
@@ -44,7 +44,9 @@ function sources(id,revision,workspace){
     }
     return files
   }
-  for(const row of git(repo,'ls-tree','-r','-z',revision).split('\0')){
+  // A PR source may exist only in the assignment's private clone. Read the pinned
+  // tree there, never from the mutable merge index or a different local branch.
+  for(const row of git(checkout||repo,'--no-replace-objects','ls-tree','-r','-z',revision).split('\0')){
     const match=row.match(/^100(?:644|755) blob (\w+)\t([^\n\t]+)$/)
     if(match) files.set(match[2],match[1])
   }
@@ -61,7 +63,7 @@ function propose(id,revision,files,source,note){
   return key
 }
 export function suggest(info,source,note){
-  return propose(info.id,info.head,sources(info.id,info.head,info.comparison?info.workspace:null),source,note)
+  return propose(info.id,info.head,sources(info.id,info.head,info),source,note)
 }
 export function onboard(id,revision,preview=false){
   const {brief}=project(id)
@@ -84,8 +86,9 @@ export function onboard(id,revision,preview=false){
   }
   return items.map(([source,note])=>({source,note,...(preview?{}:{id:propose(id,revision,files,source,note)})}))
 }
-function entries(id,revision,workspace,comparison){
-  const files=sources(id,revision,comparison?workspace:null)
+function entries(id,revision,info={}){
+  const workspace=info.checkout||info.workspace
+  const files=sources(id,revision,info)
   return records(id).filter(entry=>entry.project===id).map(entry=>{
     let stale=files.get(entry.source)!==entry.blob
     if(!stale&&workspace&&entry.source!=='@project'){
@@ -103,7 +106,7 @@ function entries(id,revision,workspace,comparison){
 }
 export function context(info){
   const global=existsSync(preferences)?json(preferences):{}
-  const memory=entries(info.id,info.head,info.workspace,info.comparison)
+  const memory=entries(info.id,info.head,info)
   return {language:'English',preferences:(global.preferences||[]).map(safeText),
     knowledge:memory.filter(e=>e.status==='approved'),staleSources:memory.filter(e=>e.status==='stale').map(e=>e.source)}
 }

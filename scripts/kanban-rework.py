@@ -1,4 +1,4 @@
-"""Return a blocked same-card review to Developer on explicit operator consent."""
+"""Resume blocked Developer or Reviewer work on the same card with operator consent."""
 from datetime import datetime, timezone
 import fcntl
 import hashlib
@@ -19,6 +19,83 @@ def replace(path, content):
     os.replace(tmp.name, path)
 
 
+def merge_handoff(conn, data, info, state, task, latest):
+    card, run = data["card"], data["run"]
+    repair = data.get("qaTransfer")
+    if repair:
+        saved = Path(info["workspace"]).parent / "state.json"
+        current = hashlib.sha256(saved.read_bytes()).hexdigest()
+        proof = repair["fixComparison"]
+        decision = repair["quality"]["history"][-1]
+        if (not info["pilot"].get("fromReview") or not info["pilot"].get("deep")
+                or info["remediation"].get("merge") or info["workflow"] != "fix-bug"
+                or current != data["stateHash"] or proof["run"] != run or proof["card"] != card
+                or proof["fingerprint"] != state["fingerprint"] or decision["next"] != "qa"
+                or decision["role"] != "developer" or decision["commit"] != data["commit"]
+                or decision["comparison"] != proof["digest"] or data["selection"]["role"] != "qa"):
+            raise ValueError("PR correction assessment changed")
+    if (not task or task.created_by != "stackato" or task.workspace_path != data["workspace"]
+            or task.assignee != "bmad-agent-dev" or task.status != "blocked"
+            or task.current_run_id or task.claim_lock or not latest or latest["id"] != run
+            or latest["profile"] != task.assignee or latest["outcome"] != "blocked"
+            or info["workspace"] != task.workspace_path or info["cards"][card] != "developer"
+            or not info["write"] or bool(info.get("push")) != data["push"]
+            or not (repair or info["remediation"].get("merge")) or not info["remediation"].get("sameBranch")
+            or state["fingerprint"] != data["fingerprint"] or state["lastRun"] != run
+            or state.get("restricted") or state.get("approval") or state.get("delivery")
+            or kb._landing_status_after_parents(conn, card) != "ready"):
+        raise ValueError("Stale merge review")
+    stop = conn.execute("""SELECT json_extract(payload,'$.stackato_stop') FROM task_events
+                           WHERE task_id=? AND kind='blocked' ORDER BY id DESC LIMIT 1""", (card,)).fetchone()
+    if stop and stop[0]:
+        raise ValueError("Stopped by operator")
+    previous = info["models"][card]
+    if any(current and current != previous[key] for key, current in (
+            ("model", task.model_override), ("provider", task.provider_override),
+            ("effort", task.reasoning_effort))):
+        raise ValueError("External override")
+
+    def git(*args):
+        return subprocess.check_output(["git", "-c", "core.hooksPath=/dev/null", *args],
+                                       cwd=info["workspace"], text=True, timeout=10).strip()
+    if git("rev-parse", "HEAD") != data["commit"] or git("status", "--porcelain"):
+        raise ValueError("Candidate changed")
+    evidence = Path(info["workspace"]).parent / "merge-evidence.json"
+    if hashlib.sha256(evidence.read_bytes()).hexdigest() != data["evidenceHash"]:
+        raise ValueError("Comparison changed")
+    selection = data["selection"]
+    model, provider = kb._validate_model_override(selection["model"], selection["provider"])
+    effort = kb.normalize_reasoning_effort(selection["effort"])
+    reviewer = "bmad-tea" if repair else "bmad-code-review"
+    conn.execute("""UPDATE tasks SET status='review', assignee=?, skills=?, model_override=?,
+                    provider_override=?, reasoning_effort=?, scheduled_until=NULL,
+                    consecutive_failures=0, last_failure_error=NULL WHERE id=?""",
+                 (reviewer, json.dumps([reviewer]), model, provider, effort, card))
+    summary = (f"Review existing merge {data['commit']} against both parents. No Developer round or push. "
+               "Call stackato_task context, inspect the conflict resolution and use check on each mandatory "
+               "suite for the independent comparison. Known failures and skips match both parents. "
+               "If technically sound, complete with metadata.verdict approve and business, documentation, "
+               "implementation and consumers evidence. Block new failures or gaps. Only the user can publish.")
+    if repair:
+        summary = (f"Independently verify PR corrections at {data['commit']} against the original PR. "
+                   "Read stackato_task context and quality.instructions. Run adversarial probes with note "
+                   "qa-test and inspect each registered suite via check. Known cases match the original PR. "
+                   "Reassess every open ID and submit assess. Follow the returned handoff. No push.")
+        state.update(quality=repair["quality"], fixComparison=proof, handoff=repair["handoff"])
+        state.pop("deferredAssessment", None)
+    else:
+        state["handoff"] = dict(card=card, run=run, fingerprint=data["fingerprint"], merge=True)
+    kb.add_comment(conn, card, "stackato", summary)
+    kb._append_event(conn, card, "unblocked", {"status": "review", "resume_status": "review",
+                                              "blocked_run": run})
+    kb._append_event(conn, card, "review_requested", {"implementer": task.assignee,
+                     "reviewer": reviewer, "summary": summary}, run_id=run)
+    state.pop("pending", None)
+    info["push"] = False
+    info["models"][card] = selection
+    info["modelHistory"].append(dict(**selection, card=card, at=datetime.now(timezone.utc).isoformat()))
+
+
 def authorize(conn, data, info, state):
     card, run = data["card"], data["run"]
     task = kb.get_task(conn, card)
@@ -26,6 +103,8 @@ def authorize(conn, data, info, state):
         "SELECT id, profile, outcome, summary FROM task_runs WHERE task_id=? ORDER BY id DESC LIMIT 1",
         (card,),
     ).fetchone()
+    if data.get("mergeReview"):
+        return merge_handoff(conn, data, info, state, task, latest)
     handoff = state.get("handoff") or {}
     if (not task or task.created_by != "stackato" or task.workspace_path != data["workspace"]
             or task.assignee not in (("bmad-code-review", "bmad-tea") if info.get("pilot") else ("bmad-code-review",))
@@ -75,7 +154,7 @@ def authorize(conn, data, info, state):
                                            cwd=info["workspace"], text=True, timeout=10).strip()
         if git("rev-parse", "HEAD") != commit or git("status", "--porcelain"):
             raise ValueError("Candidate changed")
-        conn.execute("""UPDATE tasks SET status='review', scheduled_until=NULL,
+        conn.execute("""UPDATE tasks SET status='review', skills='["bmad-code-review"]', scheduled_until=NULL,
                         consecutive_failures=0, last_failure_error=NULL WHERE id=?""", (card,))
         kb.add_comment(conn, card, "stackato",
                        f"Review the local fix {commit} against {local['base']}. {local['summary']} "
@@ -92,7 +171,7 @@ def authorize(conn, data, info, state):
     # claim. Move owner, model and phase together, with Hermes parent gating.
     landing = kb._landing_status_after_parents(conn, card)
     conn.execute("""
-        UPDATE tasks SET status=?, assignee='bmad-agent-dev', model_override=?,
+        UPDATE tasks SET status=?, assignee='bmad-agent-dev', skills=NULL, model_override=?,
             provider_override=?, reasoning_effort=?, consecutive_failures=0,
             last_failure_error=NULL, scheduled_until=NULL
         WHERE id=?
@@ -117,6 +196,8 @@ def authorize(conn, data, info, state):
     state["rework"] = dict(**rework, findings=latest["summary"])
     state["results"] = {}
     state.pop("handoff")
+    state.pop("fixComparison", None)
+    state.pop("deferredAssessment", None)
     state.pop("pending", None)
     info["models"][card] = selection
     info["modelHistory"].append(dict(**selection, card=card, at=at))

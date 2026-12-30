@@ -1,3 +1,4 @@
+import { previewConflicts } from '../../scripts/conflicts.mjs'
 import { profileFor, roleFor } from '../../scripts/core.mjs'
 import { commentStatus, preliminaryFindings, reportFor, reviewHandoff, refs } from './reports.mjs'
 import { createHash } from 'node:crypto'
@@ -21,8 +22,12 @@ import { agentSkills, profileStatus, yaml } from '../../scripts/agents.mjs'
 import { refresh, flows, automaticCorrections } from '../../scripts/workflows.mjs'
 import { readPullRequest } from '../hermes-client/atlassian.mjs'
 import { intent, mentioned, reportedFinding } from '../../scripts/routing.mjs'
-import { checkout, sourceOrigin } from '../../scripts/repository.mjs'
-import { gate, required } from '../../scripts/verification.mjs'
+import { reviewFix } from '../../scripts/merge-suite.mjs'
+import { prepareQA, rejectedAssessment } from './fix-verification.mjs'
+import { canCompare, mergeReport, evidencePath } from '../../scripts/merge-evidence.mjs'
+import { startComparison } from '../../scripts/merge-job.mjs'
+import { checkout, sourceOrigin, checkSource, sourcePR } from '../../scripts/repository.mjs'
+import { gate, required, displayResults } from '../../scripts/verification.mjs'
 import { recoveryOffer } from '../../scripts/recovery.mjs'
 import { projectPolicy } from '../../scripts/project-policy.mjs'
 import { pilot, stages } from '../../scripts/quality-policy.mjs'
@@ -100,7 +105,9 @@ export function plan(id, text, reportedTarget = undefined) {
     throw Error('Select the matching project. Each conversation belongs to one repository.')
   const routing = intent(id, p, text)
   const target = targetFor(p.repo, text)
-  if (target && routing.write) throw Error('Review the PR first. Request implementation separately.')
+  if (routing.resolveConflicts && !target) throw Error('Choose a pull request to resolve merge conflicts.')
+  if (target && routing.write && !routing.resolveConflicts)
+    throw Error('Review the PR first. Request implementation separately.')
 
   if (reportedTarget && (!routing.write || !reportedFinding(text) || routing.reviewFix))
     throw Error('Expected a single reported defect and a direct fix request.')
@@ -109,7 +116,8 @@ export function plan(id, text, reportedTarget = undefined) {
     ...routing,
     ...(routing.reviewFix || reportedTarget ? { allowed: ['fix-bug'] } : {}),
     ...(reportedTarget ? { reportedTarget } : {}),
-    ...(target ? { target } : {}),
+    ...(routing.resolveConflicts ? { conflictTarget: target } : {}),
+    ...(target && !routing.resolveConflicts ? { target } : {}),
     head: git(p.repo, 'rev-parse', 'HEAD'),
     roles: [
       'orchestrator',
@@ -162,6 +170,48 @@ export function fixSource({ id, entry, target }, verifyRemote = false) {
       throw Error('PR revisions could not be confirmed. Review the latest revision before fixing findings.')
   }
   return { binding, findings }
+}
+
+// Bind authorization to both branch tips and the exact conflict paths.
+export function conflictSource(
+  { id, target, text },
+  readPR = readPullRequest,
+  tips = refs,
+  inspect = previewConflicts,
+) {
+  const p = project(id)
+  const url = reviewUrl(target)
+  const link = targetFor(p.repo, text)
+  if (!link || reviewUrl(link) !== url || !intent(id, p, text).resolveConflicts)
+    throw Error('Select the matching PR and explicitly request conflict resolution.')
+  const pr = readPR(target, true)
+  const slug = target.workspaceId + '/' + target.repoId
+  if (
+    pr.state !== 'OPEN' ||
+    pr.url !== url ||
+    pr.id !== target.prId ||
+    pr.sourceRepo !== slug ||
+    pr.destinationRepo !== slug
+  )
+    throw Error('Select an open PR with both branches in the registered repository.')
+  const { source, destination } = pr
+  const origin = sourceOrigin(p.repo, source, destination)
+  git(p.repo, 'check-ref-format', 'refs/heads/' + destination)
+  const [head, destinationHead] = tips(p.repo, pr)
+  if (!matchesRevisions(pr, target, head, destinationHead))
+    throw Error('Atlassian and Git disagree on the PR revisions. Refresh before resolving conflicts.')
+  const binding = {
+    merge: true,
+    target,
+    source,
+    destination,
+    head,
+    destinationHead,
+    sameBranch: true,
+    origin,
+    count: 0,
+  }
+  return { binding: { ...binding, conflicts: inspect(p.repo, binding) }, findings: [] }
 }
 
 // The user supplied a new defect, not a request to replay an earlier review.
@@ -270,7 +320,8 @@ export function launch({ id, text, request, preview, engine, history = [], autoP
   const routing = plan(id, text, fix?.reported ? fix.target : undefined)
   if (
     JSON.stringify(routing) !== JSON.stringify(expected) ||
-    !!(routing.reviewFix || routing.reportedTarget) !== !!fix
+    !!(routing.reviewFix || routing.reportedTarget || routing.resolveConflicts) !== !!fix ||
+    !!routing.resolveConflicts !== !!fix?.merge
   )
     throw Error('The revision or permissions changed. Send a fresh request.')
   if (autoPush) {
@@ -280,12 +331,18 @@ export function launch({ id, text, request, preview, engine, history = [], autoP
   }
   let remediation
   if (fix) {
-    const { binding, findings } = fix.reported
-      ? reportedSource({ id, target: fix.target, text })
-      : fixSource({ id, entry: fix.entry, target: fix.target }, true)
+    const { binding, findings } = fix.merge
+      ? conflictSource({ id, target: routing.conflictTarget, text })
+      : fix.reported
+        ? reportedSource({ id, target: fix.target, text })
+        : fixSource({ id, entry: fix.entry, target: fix.target }, true)
     if (JSON.stringify(binding) !== JSON.stringify(fix))
-      throw Error('The review changed after confirmation. Send a fresh request.')
-    if (!binding.merged) fetchReviewedHead(project(id).repo, binding.head)
+      throw Error(
+        fix.merge
+          ? 'The PR changed after confirmation. Select it again to check the latest conflicts.'
+          : 'The review changed after confirmation. Send a fresh request.',
+      )
+    if (!binding.merged && !binding.merge) fetchReviewedHead(project(id).repo, binding.head)
     remediation = { ...binding, findings }
   }
   const card = assign({
@@ -398,6 +455,82 @@ function locate(key) {
     list.filter((r) => r.workspace_path === task.workspace_path),
   ).reverse()
   return { task, info, group, list }
+}
+function mergeReviewOffer(info, state, task) {
+  if (
+    !task ||
+    task.stopped ||
+    task.status !== 'blocked' ||
+    task.workspace_path !== info.workspace ||
+    roleFor(task.assignee) !== 'developer' ||
+    !task.blocked_review ||
+    task.blocked_review !== state.lastRun ||
+    !canCompare(info, state, { card: task.id, role: 'developer', run: state.lastRun })
+  )
+    return
+  return {
+    key: info.id + '~' + task.id,
+    run: state.lastRun,
+    fingerprint: state.fingerprint,
+    ...(reviewFix(info) ? { next: 'qa' } : {}),
+  }
+}
+export function mergeReview({ key, confirm, run, fingerprint, comparison, next }) {
+  const { info, task } = locate(key)
+  const stateHash = createHash('sha256')
+    .update(readFileSync(join(dirname(info.workspace), 'state.json')))
+    .digest('hex')
+  const state = refresh(info, false)
+  const offer = mergeReviewOffer(info, state, task)
+  if (
+    !offer ||
+    confirm !== true ||
+    offer.run !== run ||
+    offer.fingerprint !== fingerprint ||
+    offer.next !== next
+  )
+    throw Error('This PR assignment changed. Refresh before continuing.')
+  const report = mergeReport(info)
+  if (!comparison && (!report || ['error', 'stale'].includes(report.status))) {
+    startComparison(info)
+    return { started: true }
+  }
+  if (!comparison || report?.digest !== comparison)
+    throw Error('Refresh the comparison before requesting review.')
+  const evidenceHash = createHash('sha256')
+    .update(readFileSync(evidencePath(info)))
+    .digest('hex')
+  const actor = { role: 'developer', card: task.id, run }
+  const qaTransfer = reviewFix(info)
+    ? prepareQA(info, state, actor, rejectedAssessment(boardFile(info.id), info, state, actor))
+    : undefined
+  checkSource(info, { pr: sourcePR(info), base: info.head })
+  const selection = modelFor(
+    info,
+    qaTransfer ? 'qa' : 'reviewer',
+    qaTransfer ? '' : 'Independent review of the committed merge and comparative test results',
+  )
+  if (mergeReport(info)?.digest !== comparison) throw Error('Comparison changed before handoff.')
+  runKanbanAdapter('kanban-rework.py', {
+    mergeReview: true,
+    stateHash,
+    qaTransfer,
+    board: board(info.id),
+    workspace: info.workspace,
+    card: task.id,
+    run,
+    fingerprint,
+    push: !!info.push,
+    selection,
+    commit: report.commit,
+    evidenceHash,
+  })
+  try {
+    dispatchBoard(info.id)
+  } catch {
+    return { warning: 'Review queued. Check gateway availability.' }
+  }
+  return { ok: true }
 }
 function reworkOffer(info, state, task) {
   if (
@@ -589,6 +722,16 @@ export function details(key) {
     write: info.write,
     push: !!info.push,
     corrections: state.corrections || 0,
+    mergeComparison: mergeReport(info),
+    initialVerification: state.fixComparison?.initial,
+    mergeReview:
+      info.remediation?.merge || reviewFix(info)
+        ? mergeReviewOffer(
+            info,
+            state,
+            list.find((t) => info.cards[t.id] === 'developer'),
+          )
+        : undefined,
     rework: reworkOffer(
       info,
       state,
@@ -597,7 +740,7 @@ export function details(key) {
     required: required(info.id, info),
     quality: viewQuality(info, state),
     stale,
-    results: state.results || {},
+    results: displayResults(info, state.results),
     approval,
     deliveryPlan,
     deliveryIssue,

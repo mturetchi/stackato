@@ -1,11 +1,14 @@
 import { join, dirname, basename } from 'node:path'
-import { realpathSync } from 'node:fs'
-import { json, tasks, kanban, ensureGateway, readRegistry, git } from '../../scripts/core.mjs'
+import { beginMerge, verifyPendingMerge } from '../../scripts/conflicts.mjs'
+import { inspectCandidate } from '../../scripts/verification.mjs'
+import { realpathSync, rmSync } from 'node:fs'
+import { runKanbanAdapter } from '../../scripts/models.mjs'
+import { board, profileFor, roleFor, json, tasks, kanban, ensureGateway, readRegistry, git } from '../../scripts/core.mjs'
 import { targetFor, reviewSnapshot, requiresComparison } from '../../scripts/review.mjs'
 import { snapshot } from '../../scripts/snapshot.mjs'
-import { checkout, repository, validateCheckout } from '../../scripts/repository.mjs'
+import { checkout, repository, validateCheckout, checkSource, sourcePR } from '../../scripts/repository.mjs'
 import { createFlow, resumeState } from '../../scripts/workflows.mjs'
-import { safeText } from '../../scripts/memory.mjs'
+import { context, safeText } from '../../scripts/memory.mjs'
 import { attachPreviousReview } from './reports.mjs'
 import { pilot } from '../../scripts/quality-policy.mjs'
 
@@ -26,7 +29,19 @@ export function assign({
   const { repo } = readRegistry()[id]
   if (git(repo, 'rev-parse', 'HEAD') !== head)
     throw Error('Project revision changed. Preview the request again.')
-  const target = targetFor(repo, request)
+  const selected = targetFor(repo, request)
+  if (
+    remediation?.merge &&
+    (!selected ||
+      !uiRequest ||
+      !routing?.resolveConflicts ||
+      !write ||
+      !live ||
+      !remediation.sameBranch ||
+      JSON.stringify(selected) !== JSON.stringify(remediation.target))
+  )
+    throw Error('Conflict resolution requires a confirmed assignment on this PR.')
+  const target = remediation?.merge ? undefined : selected
   if (
     !target &&
     !write &&
@@ -56,6 +71,16 @@ export function assign({
   const info = { ...input, action, request, cards: {}, intent, uiRequest, remediation, engine }
   if (write && input.mode === 'worktree')
     info.pilot = pilot(id, routing?.suggested || action, request, !!remediation?.findings?.length)
+  if (remediation?.merge) {
+    try {
+      info.initialProtectedHash = inspectCandidate(info).protectedHash
+      beginMerge(info)
+      context(info)
+    } catch (error) {
+      rmSync(dirname(info.workspace), { recursive: true, force: true })
+      throw error
+    }
+  }
   if (previous) info.previousReview = attachPreviousReview(info, previous)
   if (!uiRequest) console.log('Workspace:', checkout(info), info.branch || '')
   createFlow(info, options.hold)
@@ -79,6 +104,18 @@ export function resume(info, task, answer) {
     throw Error(
       'This snapshot has no verified PR diff. Send the review request again to load it via Atlassian MCP.',
     )
+  // Before routing, the original unmerged index and both pinned tips must still
+  // be available. Later stages have their own committed candidate and review gates.
+  if (info.remediation?.merge && !info.workflow) {
+    verifyPendingMerge(info)
+    context(info)
+    checkSource(info, { pr: sourcePR(info), base: info.head })
+  }
+  if (info.cards?.[task.id] === 'developer' && roleFor(task.assignee) === 'reviewer') {
+    runKanbanAdapter('kanban-model.py', {
+      board: board(info.id), card: task.id, workspace: info.workspace, resumeSkill: profileFor('reviewer'),
+    })
+  }
   resumeState(info, task)
   if (answer) kanban(info.id, 'comment', '--author', 'user', '--', task.id, safeText(answer))
   return kanban(info.id, 'unblock', task.id)

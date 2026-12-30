@@ -19,7 +19,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { Button } from './components/ui/button'
-import type { Agent, Atlassian, AtlassianLoginResult } from '../../../packages/contracts/index'
+import type { Agent, Atlassian, AtlassianLoginResult, Receipt } from '../../../packages/contracts/index'
 import type { ReactNode, CSSProperties } from 'react'
 export { Button }
 export type {
@@ -82,6 +82,31 @@ export function Glyph({ name, small = false }: { name: string; small?: boolean }
     <span style={{ '--tint': color } as CSSProperties} className={'glyph ' + (small ? 'small' : '')}>
       <Icon size={small ? 15 : 17} strokeWidth={1.85} />
     </span>
+  )
+}
+export function CheckSummary({ receipt }: { receipt: Receipt }) {
+  const counts = [
+    receipt.passed != null && receipt.passed.toLocaleString() + ' passed',
+    receipt.failed != null && receipt.failed.toLocaleString() + ' failed',
+    receipt.notRun != null && receipt.notRun.toLocaleString() + ' not run',
+  ].filter(Boolean)
+  return (
+    <>
+      {!!counts.length && <p className="text-xs">{counts.join(' · ')}</p>}
+      {!!receipt.failureNames?.length && (
+        <details className="text-xs">
+          <summary>
+            Failed tests · {receipt.failureNames.length} of {receipt.failed}
+          </summary>
+          <ol className="break-all">
+            {receipt.failureNames.map((label, i) => (
+              <li key={i}>{label}</li>
+            ))}
+          </ol>
+        </details>
+      )}
+      {receipt.diagnostic && <p className="warning">{receipt.diagnostic}</p>}
+    </>
   )
 }
 export function Tool({ icon: Icon, title, click }: { icon: LucideIcon; title: string; click: () => void }) {

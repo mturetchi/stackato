@@ -525,7 +525,14 @@ export class Workspace {
     if (conversation && this.conversation(conversation).project !== key)
       throw Error('Choose a conversation from the selected project.')
     const preview = plan(key, text)
-    if (conversation && mode !== 'chat' && preview.write && !preview.reviewFix && reportedFinding(text)) {
+    if (
+      conversation &&
+      mode !== 'chat' &&
+      preview.write &&
+      !preview.reviewFix &&
+      !preview.resolveConflicts &&
+      reportedFinding(text)
+    ) {
       const previous = this.previousTargets(conversation)
       if (previous.length > 1) throw Error('Choose a conversation with one PR for this fix.')
       const target = previous[0]
@@ -588,7 +595,18 @@ export class Workspace {
               input.text,
             ))))
     let wire = c.project + ': ' + text
-    if (preview.reportedTarget && request) {
+    if (preview.resolveConflicts && request) {
+      const { binding } = await this.run('conflictSource', {
+        id: c.project,
+        target: preview.conflictTarget,
+        text,
+      })
+      Object.assign(preview, { fix: binding })
+      wire +=
+        '\n\nStackato confirmed ' +
+        binding.conflicts.length +
+        ' conflicted paths. Acknowledge the pending implementation confirmation. The Developer will merge the pinned destination into the PR source in an isolated checkout. Do not merge the PR. Stackato handles independent review and any authorized source push.'
+    } else if (preview.reportedTarget && request) {
       const { binding } = await this.run('reportedSource', {
         id: c.project,
         target: preview.reportedTarget,
@@ -629,7 +647,12 @@ export class Workspace {
         throw Error('The selected model is unavailable. Refresh access in Settings.')
       Object.assign(preview, { chatModel: choice })
     }
-    if (leader.provider === codex || preview.reviewFix || preview.reportedTarget) {
+    if (
+      leader.provider === codex ||
+      preview.reviewFix ||
+      preview.reportedTarget ||
+      preview.resolveConflicts
+    ) {
       const duplicate = this.one('SELECT * FROM requests WHERE id=?', input.id)
       if (duplicate) {
         if (

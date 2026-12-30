@@ -50,9 +50,25 @@ export const publication = z
     confirm: z.literal(true),
     digest: z.string().regex(/^[a-f0-9]{64}$/),
     destination: z.enum(['branch', 'pr']),
+    acceptComparison: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
   })
   .strict()
 export const retry = z.object({ retryPr: z.number().int().positive().optional() }).strict()
+export const mergeReview = z
+  .object({
+    next: z.literal('qa').optional(),
+    confirm: z.literal(true),
+    run: z.number().int().positive(),
+    fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+    comparison: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+  })
+  .strict()
 export const rework = z
   .object({
     confirm: z.literal(true),
@@ -249,6 +265,10 @@ export type Fact = {
   validated?: string
 }
 export type Receipt = {
+  passed?: number | null
+  failed?: number | null
+  notRun?: number | null
+  failureNames?: string[]
   diagnostic?: string
   at?: string
   name: string
@@ -371,7 +391,33 @@ export type QualityStats = {
 }
 export type Detail = {
   deliveryIssue?: string
+  mergeReview?: { key: string; run: number; fingerprint: string; next?: 'qa' }
+  initialVerification?: Record<string, Receipt>
+  mergeComparison?: {
+    kind?: 'fix' | 'merge'
+    status: 'clean' | 'known' | 'blocked' | 'error' | 'stale' | 'running'
+    digest?: string
+    commit?: string
+    check?: string
+    completed?: number
+    total?: number
+    suites?: {
+      name: string
+      counts: {
+        revision: string
+        total: number
+        passed: number
+        failed: number
+        notRun: number
+        at: string
+      }[]
+    }[]
+    replayed?: { check: string; case: string; file: string; test: string; at: string }[]
+    known?: { check: string; test: string; case: string; status: string }[]
+    blockers?: { check: string; test?: string; case: string; reason: string }[]
+  }
   deliveryPlan?: {
+    comparison?: string
     commit: string
     branch: string
     base: string
@@ -442,10 +488,15 @@ export type RequestRow = {
   plan: {
     engine?: 'hermes' | 'codex'
     chatModel?: ModelSettings & { reason: string }
+    resolveConflicts?: boolean
+    conflictTarget?: { prId: number }
     reportedTarget?: { prId: number }
     replaces?: string
     fix?: {
       merged?: boolean
+      merge?: boolean
+      destinationHead?: string
+      conflicts?: string[]
       reported?: boolean
       destination?: string
       head: string

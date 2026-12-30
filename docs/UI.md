@@ -122,6 +122,37 @@ For an approved local implementation, open the chat or **Changes & review**. **R
 
 Both paths publish the existing reviewed commits. They do not create an extra commit, rerun agents or merge the PR. Stackato checks the approval and verification evidence again before publishing. A changed checkout or destination invalidates the confirmation. A successful push displays its branch, commit and timestamp. For PR updates, Stackato verifies the remote tip after pushing and links to the PR.
 
+## Resolve merge conflicts in a Bitbucket pull request
+
+1. Select the project and choose **New request → Resolve merge conflicts**. Search for an open PR by number, title, author or branch. Select the attached PR again to change it.
+2. Choose Hermes or Codex Native and send the request. Stackato checks both branch tips through Atlassian MCP and Git, then previews the conflicting paths with Git 2.38 or later. A clean merge needs no assignment.
+3. Check the merge direction, both revisions and the list of files. Select **Confirm implementation** to let Developer resolve the conflicts. Select the optional push checkbox only if you want Stackato to update the PR source after independent approval. Otherwise the merge stays local until you authorize delivery.
+4. Follow the assignment in Chat or Changes. Developer works in an isolated checkout with full host access. Ambiguous resolutions require clarification. The registered checks and independent review still apply.
+
+If intake was blocked before Developer started, choose **Resume conflict resolution → Confirm resume** in the original chat. Stackato checks the pending merge, loads project memory from the private checkout and verifies both branch tips again before resuming the same card. The original push setting still applies.
+
+Stackato merges the destination into the existing source branch and leaves the PR open. For example, a PR from `feature` to `main` receives a merge of `main` into `feature`. The destination and your working checkout stay unchanged. Both branches must be in the registered repository and the source must be a dedicated branch. Only confirmed conflict paths may differ from Git's automatic merge. If either branch moves before confirmation or delivery, select the PR again to check the latest revisions.
+
+### Continue a PR correction after a failed check
+
+For **Fix findings** on the original PR branch, Stackato can compare a committed correction against the exact PR revision used to start the work. A failed or partially skipped standard .NET suite with nonzero selection triggers **PR verification**. The two isolated runs use the same offline runner and serialized xUnit collections. Expand **Initial Developer verification** for the original counts and, on new runs, up to 50 failing test names without arguments. The comparison shows the rerun separately. It cannot prove that a failure absent from the rerun will never recur.
+
+For a previously blocked card, choose **Compare with original PR**. After comparison, choose **Continue to independent QA** and confirm **Start QA**. Stackato revalidates the existing Developer assessment against all open IDs, the original check and the committed revision. If the assessment is unavailable or incomplete, resume Developer from Changes to complete it. A new failure, changed diagnostic, new skip, missing baseline case or incomplete run blocks the handoff.
+
+A missing test remains a blocker unless a maintainer separately runs the original test on the candidate using the isolated runner. Stackato verifies the original case identity, both revisions, suite and successful outcome. The comparison lists these supplemental passes separately. They do not restore coverage in the repository. QA and Code Review must assess the replacement.
+
+QA still runs an independent adversarial probe and reassesses each finding. Code Review must inspect the evidence on its own run and approve the same candidate. The comparison path disables automatic push. Publishing with known failures or skips requires a separate explicit acceptance for that commit.
+
+### Review a merge with failing tests
+
+For direct conflict resolution with standard registered .NET suites, a completed Developer attempt with nonzero test selection can trigger **Merge verification**. Stackato runs each suite on the committed merge, the PR source and the destination using isolated Git exports, offline dependencies and serialized xUnit collections. Each run has a 20-minute timeout. Other workflows keep their normal pass requirements.
+
+For an existing blocked Developer card, open **Chat** or **Changes** and choose **Compare with both parents**. When the results are available, **Start independent review** sends that commit to Code Review on the same card. This consumes model allowance and disables automatic push. If the reviewer paused while waiting for the comparison, resume that reviewer in **Changes** after it finishes.
+
+- A failed or skipped case is pre-existing only when its identity, outcome and diagnostic match both parents. Inspect the counts, case names and identifiers in **Merge verification**.
+- New or different failures or skips, infrastructure errors, incomplete runs and missing shared tests block approval. Changes to the checkout or suite invalidate previous evidence.
+- After technical approval, **Accept known failures & push** requires explicit acknowledgement of the remaining cases. Stackato rechecks the reviewed commit, comparison, original PR and both branch tips. A clean comparison still requires a manual push on this path. No action merges or closes the PR.
+
 ## Review a Bitbucket pull request
 
 Open **Settings → Atlassian MCP → Connect Atlassian**. Complete consent in the browser. Hermes manages this OAuth grant separately from the Codex desktop connection. Stackato uses the [Atlassian v2 MCP endpoint](https://support.atlassian.com/bitbucket-cloud/docs/connect-your-ai-coding-tools-to-bitbucket-cloud/) through the installed Hermes runtime. The connection check verifies tool discovery. Each request also requires access to its private repository through MCP and Git.

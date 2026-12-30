@@ -599,6 +599,10 @@ header {
 .suggestions button:nth-child(4) {
   --tint: #75b9fb;
 }
+.suggestions button:nth-child(5) {
+  --tint: var(--accent);
+  grid-column: 1 / -1;
+}
 .suggestions small {
   margin-top: 3px;
   font-size: 12px;

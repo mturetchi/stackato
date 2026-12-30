@@ -927,6 +927,11 @@ test('Automatic delivery on a local implementation needs a separate explicit cho
   const body = { confirm: true, digest: 'a'.repeat(64), destination: 'branch' }
   await call('tasks/demo-echo~t_demo/publish', { ...body, branch: 'main' }, 400)
   await call('tasks/demo-echo~t_demo/publish', { ...body, confirm: false }, 400)
+  await call('tasks/demo-echo~t_demo/publish', { ...body, acceptComparison: true }, 400)
+  const handoff = { confirm:true, run:1, fingerprint:body.digest }
+  await call('tasks/demo-echo~t_demo/merge-review',{...handoff, push:true},400)
+  await call('tasks/demo-echo~t_demo/merge-review',{...handoff, comparison:'wrong'},400)
+  await call('tasks/demo-echo~t_demo/merge-review',handoff,403,{origin:'https://example.org'})
   await call('tasks/demo-echo~t_demo/publish', body, 403, { origin: 'https://example.org' })
 })
 
@@ -1401,4 +1406,74 @@ test('Native endpoint rejects browsers, unlisted tools and malformed actions', a
   assert.match(result.body, /"total_tokens":135/)
   assert.match(result.body, /"cached_tokens":43/)
   assert.match(result.body, /\[DONE\]/)
+})
+
+test('Conflict resolution confirms the chosen source and one pinned merge before assignment', async (t) => {
+  const { ws, call, launched } = await fixture(t)
+  const { git } = await import('../scripts/core.mjs')
+  const original = readRegistry()
+  const repo = mkdtempSync(join(home, 'rerun-'))
+  git(repo, 'init', '-q')
+  git(
+    repo,
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@example.invalid',
+    'commit',
+    '--allow-empty',
+    '-qm',
+    'fixture',
+  )
+  git(repo, 'remote', 'add', 'origin', 'git@bitbucket.org:team/project.git')
+  const project = 'demo-foxtrot'
+  setFixtureRepo(project, repo)
+  t.after(() => setFixtureRepo(project, original[project].repo))
+  const conversation = randomUUID()
+  await call('conversations', { id: conversation, project })
+  const url = 'https://bitbucket.org/team/project/pull-requests/40'
+
+  const run = ws.run
+  let inspections = 0
+  ws.run = async (job, data) => {
+    if (job !== 'conflictSource') return run(job, data)
+    inspections++
+    assert.equal(data.target.prId, 40)
+    return {
+      binding: {
+        merge: true,
+        target: data.target,
+        source: 'feature',
+        destination: 'main',
+        head: 'a'.repeat(40),
+        destinationHead: 'b'.repeat(40),
+        sameBranch: true,
+        count: 0,
+        conflicts: ['test.txt'],
+      },
+    }
+  }
+  const path = 'conversations/' + conversation
+  const input = {
+    id: randomUUID(),
+    text: 'Resolve merge conflicts for this pull request.\n' + url,
+    mode: 'auto',
+  }
+  await call(path + '/messages', { ...input, mode: 'chat', id: randomUUID() })
+  assert.equal(inspections, 0)
+  await call(path + '/messages', input)
+  await call(path + '/messages', input)
+  assert.equal(inspections, 1)
+  const row = (await call(path)).requests.at(-1)
+  assert.equal(row.stage, 'confirm')
+  assert.deepEqual(row.plan.fix.conflicts, ['test.txt'])
+  assert.equal(row.plan.resolveConflicts, true)
+  assert.equal(row.plan.push, false)
+  assert.equal(launched.length, 0)
+  const confirm = 'tasks/' + input.id + '/confirm'
+  await call(confirm, { allow: true, push: false, prSource: 'main' }, 400)
+  assert.equal(launched.length, 0)
+  await call(confirm, { allow: true, push: false, prSource: 'feature' })
+  assert.equal(launched.length, 1)
+  assert.deepEqual(launched[0].preview.fix, row.plan.fix)
 })

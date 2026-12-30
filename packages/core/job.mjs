@@ -9,12 +9,14 @@ import {
   resumeCard,
   stopCard,
   authorizeRework,
+  mergeReview,
   publish,
   scorecard,
   details,
   diff,
   fixSource,
   reportedSource,
+  conflictSource,
 } from './workspace.mjs'
 import { memory, onboard } from '../../scripts/memory.mjs'
 import { git, readRegistry, changeProject } from '../../scripts/core.mjs'
@@ -29,9 +31,11 @@ process.once('message', ({ job, data }) => {
       pullRequests: () => openPullRequests(project(data.id).repo, data.page),
       launch: () => launch(data),
       reportedSource: () => reportedSource(data),
+      conflictSource: () => conflictSource(data),
       fixSource: () => fixSource(data),
       stop: () => stopCard(data),
       resume: () => resumeCard(data),
+      mergeReview: () => mergeReview(data),
       rework: () => authorizeRework(data),
       publish: () => publish(data),
       metrics: () => collectMetrics(),

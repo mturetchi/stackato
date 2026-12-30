@@ -349,6 +349,23 @@ export function app(workspace: Workspace, port = 41768, benchmark?: () => Lab) {
     await ws.retry(dto.id.parse(params(req).id), retryPr)
     return { ok: true }
   })
+  api.post('/api/tasks/:id/merge-review', async (req) => {
+    const id = key.parse(params(req).id)
+    const input = dto.mergeReview.parse(req.body)
+    if (input.comparison) {
+      const staff = await ws.agents(true)
+      for (const role of input.next === 'qa' ? ['qa', 'reviewer'] : ['reviewer']) {
+        const agent = staff.find(a => a.role === role)
+        if (!agent?.ready || !agent.auth) throw Error('Connect the assigned specialists before continuing.')
+        if (agent.provider === 'openai-codex') {
+          const state = await ws.provider()
+          if (state.status !== 'authenticated' || !state.models.includes(agent.model))
+            throw Error('Check model access and quota before continuing.')
+        }
+      }
+    }
+    return ws.run('mergeReview', { key: id, ...input })
+  })
   api.post('/api/tasks/:id/rework', async (req) => {
     const id = key.parse(params(req).id)
     const input = dto.rework.parse(req.body)

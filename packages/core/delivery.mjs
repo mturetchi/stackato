@@ -27,12 +27,13 @@ export function proposal(info, state, cards) {
         !(
           info.report === c.card &&
           ['blocked', 'triage'].includes(c.status) &&
-          state.delivery?.status === 'failed'
+          (state.delivery?.status === 'failed' || !!a.comparison)
         ),
     )
   )
     return
-  gate(info, state, a)
+  const report = gate(info, state, a)
+  if (report?.digest !== a.comparison) return
   const repo = checkout(info)
   if (
     git(repo, 'rev-parse', 'HEAD') !== a.commit ||
@@ -68,6 +69,7 @@ export function proposal(info, state, cards) {
     }
   }
   const plan = {
+    ...(report ? { comparison: report.digest } : {}),
     commit: a.commit,
     branch: info.branch,
     base: info.head,
@@ -80,7 +82,7 @@ export function proposal(info, state, cards) {
   return { ...plan, digest }
 }
 
-export function publishApproved(info, cards, { digest, destination, confirm }) {
+export function publishApproved(info, cards, { digest, destination, confirm, acceptComparison }) {
   const lock = file(info, 'publish.lock')
   try {
     mkdirSync(lock, { mode: 0o700 })
@@ -92,6 +94,8 @@ export function publishApproved(info, cards, { digest, destination, confirm }) {
     const plan = proposal(info, state, cards)
     if (!plan || confirm !== true || digest !== plan.digest || !['branch', 'pr'].includes(destination))
       throw Error('This delivery proposal is no longer valid. Refresh and check the approval.')
+    if (plan.comparison !== acceptComparison || (plan.comparison && destination !== 'pr'))
+      throw Error('Explicit acceptance of the current merge comparison is required.')
     if (destination === 'pr' && !plan.pr) throw Error('No verified PR source.')
     if (info.remediation?.sameBranch && destination !== 'pr')
       throw Error('This assignment can only update its original PR.')
@@ -100,7 +104,7 @@ export function publishApproved(info, cards, { digest, destination, confirm }) {
     // Bind manual consent to the displayed proposal. The shared push path checks the live PR.
     if (proposal(pinned, refresh(pinned, false), cards)?.digest !== digest)
       throw Error('The candidate or remote changed.')
-    const result = deliver(pinned, state, state.approval.card, branch)
+    const result = deliver(pinned, state, state.approval.card, branch, acceptComparison)
     if (result.status !== 'pushed') throw Error(result.error)
     return result
   } finally {
