@@ -22,7 +22,8 @@
     "test:lab": "node --test tests/lab.test.mjs",
     "test:lab:native": "node tests/lab-native.mjs",
     "test:lab:engines": "node tests/lab-native.mjs --with-hermes",
-    "test:lab:browser": "node tests/lab-browser.mjs"
+    "test:lab:browser": "node tests/lab-browser.mjs",
+    "benchmark:memory": "node scripts/benchmark-memory.mjs"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.6",
@@ -35,8 +36,13 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "fastify": "^5.12.10",
+    "franc-min": "^6.2.0",
+    "jose": "^6.3.1",
+    "js-tiktoken": "^1.0.21",
     "lucide-react": "^1.95.0",
     "monaco-editor": "^0.58.0",
+    "openid-client": "^6.9.1",
+    "pg": "^8.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",

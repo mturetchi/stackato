@@ -125,7 +125,7 @@ function landed(info,state,actor,name){
   event(info,({kanban_complete:'task.completed',kanban_request_review:'review.requested',
     kanban_request_changes:'review.returned',kanban_block:'task.blocked'})[name],{...actor,fingerprint:state.fingerprint})
 }
-function perform({id,root,actor,kind,name,args,rg}){
+async function perform({id,root,actor,kind,name,args,rg}){
   const info=json(join(dirname(root),'task.json'))
   const {role,card,run}=actor
   const assigned=info.cards?.[card]
@@ -143,9 +143,24 @@ function perform({id,root,actor,kind,name,args,rg}){
     throw Error('Restore protected migration changes before proceeding.')
   let result={ok:true}
   if(kind==='before') transition(info,state,actor,name,args)
-  else if(kind==='after') landed(info,state,actor,name)
+  else if(kind==='after'){
+    landed(info,state,actor,name)
+    if(info.memoryVersion){
+      const step={...actor,transition:name,fingerprint:state.fingerprint,at:new Date().toISOString()}
+      for(const field of ['reason','summary','feedback','message','reviewer']){
+        if(typeof args[field]==='string')try{step[field]=safeText(args[field].slice(0,1200))}catch{}
+      }
+      ;(state.memoryHandoffs??=[]).push(step)
+    }
+  }
   else if(name==='context'){
-    result={...context({...info,workspace:checkout(info)}),project:id,revision:info.head,action:info.workflow||info.action,
+    let knowledge
+    if(info.memoryVersion){
+      const {recall,continuity}=await import('../packages/context/index.mjs')
+      const recalled=await recall(info,actor,args.note,args.source).catch(()=>({knowledge:[],memoryUnavailable:true}))
+      knowledge={language:'English',...continuity(info,state),...recalled}
+    }else knowledge=context({...info,workspace:checkout(info)})
+    result={...knowledge,project:id,revision:info.head,action:info.workflow||info.action,
       comparison:info.comparison,previousReview:info.previousReview,untrustedPR:info.reviewContext,baseline:info.baseline,
       reviewFix:info.remediation,
       recovery:info.recovery,
@@ -154,7 +169,7 @@ function perform({id,root,actor,kind,name,args,rg}){
       routing:role==='orchestrator'?info.intent:undefined,skills:selectSkills(info,role),
       mode:info.mode||'snapshot',branch:info.branch,autoPush:!!info.push,
       shell:role==='orchestrator'?'none':info.checkout&&role==='developer'?'host':'sandbox',
-      fingerprint:state.fingerprint,required:required(id,info),results:state.results,checkpoints:state.checkpoints.slice(-8),
+      fingerprint:state.fingerprint,required:required(id,info),results:state.results,checkpoints:knowledge.checkpoints??state.checkpoints.slice(-8),
       quality:viewQuality(info,state,actor),
       restricted:state.restricted,corrections:state.corrections,
       authorizedRework:state.rework?.card===card?state.rework:undefined}
@@ -226,7 +241,7 @@ function perform({id,root,actor,kind,name,args,rg}){
     result={card:state.routed}
   }else if(role==='orchestrator'&&!(info.report===card&&name==='propose')) throw Error('Coordinator has no workspace access.')
   else if(name==='propose'){
-    result={pending:suggest(info,args.source,args.note)}
+    result=info.memoryVersion?await (await import('../packages/memory/store.mjs')).propose(id,{title:args.note.slice(0,80),note:args.note,type:'experience',role,source:args.source},info):{pending:suggest(info,args.source,args.note)}
   }else if(name==='workspace'){
     if(typeof args.command!=='string'||!args.command.trim()) throw Error('Supply a command.')
     const writable=info.write&&role==='developer'
@@ -275,8 +290,12 @@ function perform({id,root,actor,kind,name,args,rg}){
     }
   }else throw Error('Unknown operation.')
   save(path,state)
+  if(info.memoryVersion&&kind==='after'&&name==='kanban_complete'){
+    try{(await import('../packages/memory/learn.mjs')).queue(info,actor)}
+    catch{event(info,'learning.failed',actor)}
+  }
   return result
 }
 process.umask(0o077)
-try {console.log(JSON.stringify(perform(JSON.parse(readFileSync(0,'utf8')))))}
+try {console.log(JSON.stringify(await perform(JSON.parse(readFileSync(0,'utf8')))))}
 catch(err){console.error(err.message);process.exitCode=1}

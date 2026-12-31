@@ -454,3 +454,9 @@ projects/*.local.*
 /reports/
 /memory/
 /tasks/
+
+!/packages/memory/
+!/packages/context/
+!/packages/engram-client/
+!/packages/knowledge-client/
+!/deploy/team/.env.example

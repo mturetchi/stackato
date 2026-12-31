@@ -1,0 +1,13 @@
+{
+  "version": "3.9.0",
+  "assets": {
+    "linux-x64": {
+      "url": "https://github.com/Gentleman-Programming/engram/releases/download/v3.9.0/engram_3.9.0_linux_amd64.tar.gz",
+      "sha256": "aaea383d0c99e7c134718c79326c748891672d1387b6e42c1e429ed00aa3eb98"
+    },
+    "linux-arm64": {
+      "url": "https://github.com/Gentleman-Programming/engram/releases/download/v3.9.0/engram_3.9.0_linux_arm64.tar.gz",
+      "sha256": "dd22b881e94f06285081b69ee9ea4d9f3a4655d23353b3879de614cbf1b2c68a"
+    }
+  }
+}

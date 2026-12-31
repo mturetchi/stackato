@@ -17,6 +17,7 @@ def reviewer(packet, token, base):
     agent = AIAgent(
         model=packet["model"], provider="openai-codex", api_key=token, base_url=base,
         api_mode="codex_responses", reasoning_config={"enabled": True, "effort": packet["effort"]},
+        **({"max_tokens": 2000} if packet.get("learning") else {}),
         enabled_toolsets=[], max_iterations=1, quiet_mode=True, skip_memory=True,
         skip_context_files=True, skip_background_review=True, save_trajectories=False,
         load_soul_identity=False, run_budget_seconds=900, fallback_model=None,

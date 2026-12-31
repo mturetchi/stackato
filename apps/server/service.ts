@@ -1,3 +1,4 @@
+import { enabled as memoryEnabled } from '../../packages/engram-client/index.mjs'
 import { NativeRuntime } from './native.ts'
 import { benchmark, reportPath } from '../../scripts/benchmark.mjs'
 import { existsSync, readFileSync } from 'node:fs'
@@ -77,6 +78,7 @@ export class Workspace {
     this.db = new DatabaseSync(join(dir, 'workspace.db'))
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000;
       CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY,session TEXT UNIQUE,project TEXT NOT NULL,title TEXT,updated INTEGER);
+      CREATE TABLE IF NOT EXISTS memory_sessions(conversation TEXT PRIMARY KEY REFERENCES conversations(id));
       CREATE TABLE IF NOT EXISTS removed_conversations(id TEXT PRIMARY KEY REFERENCES conversations(id),removed_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY,conversation TEXT REFERENCES conversations(id),text TEXT,wire TEXT,mode TEXT,at INTEGER,plan TEXT,stage TEXT,requested INTEGER,active INTEGER,card TEXT,error TEXT);
       CREATE UNIQUE INDEX IF NOT EXISTS one_active ON requests(conversation) WHERE active=1;
@@ -148,13 +150,14 @@ export class Workspace {
     const known = this.one('SELECT project FROM conversations WHERE id=?', id)
     if (!known) {
       const { session } = await this.gateway({ action: 'create', id })
-      this.sql(
+      const created = this.sql(
         "INSERT OR IGNORE INTO conversations VALUES(?,?,?,'New conversation',?)",
         id,
         session,
         key,
         Date.now(),
       )
+      if (created.changes && memoryEnabled()) this.sql('INSERT INTO memory_sessions VALUES(?)', id)
     }
     if (this.conversation(id).project !== key)
       throw Error('Conversation is already bound to another project.')
@@ -1001,6 +1004,7 @@ export class Workspace {
         : []
       const out = await this.run('launch', {
         id: c.project,
+        memoryVersion: this.one('SELECT 1 FROM memory_sessions WHERE conversation=?', c.id) ? 1 : undefined,
         text: preview.fix ? r.text : r.wire.slice(prefix.length),
         request: key,
         engine,

@@ -1,3 +1,4 @@
+import { activity as memoryActivity } from '../context/index.mjs'
 import { previewConflicts } from '../../scripts/conflicts.mjs'
 import { profileFor, roleFor } from '../../scripts/core.mjs'
 import { commentStatus, preliminaryFindings, reportFor, reviewHandoff, refs } from './reports.mjs'
@@ -315,7 +316,7 @@ export function fetchReviewedHead(repo, head, remote = reviewRemote(repo)) {
   if (git(repo, 'rev-parse', head + '^{commit}') !== head) throw Error('Reviewed commit unavailable.')
 }
 
-export function launch({ id, text, request, preview, engine, history = [], autoPush = false }) {
+export function launch({ id, text, memoryVersion, request, preview, engine, history = [], autoPush = false }) {
   const { fix, ...expected } = preview
   const routing = plan(id, text, fix?.reported ? fix.target : undefined)
   if (
@@ -354,6 +355,7 @@ export function launch({ id, text, request, preview, engine, history = [], autoP
     write: routing.write,
     live: routing.write,
     options: { push: routing.push, nuget: true },
+    memoryVersion,
     uiRequest: request,
     engine,
     remediation,
@@ -703,6 +705,7 @@ export function details(key) {
     : []
   return {
     cards: group,
+    memory: memoryActivity(info),
     preliminary: stale
       ? undefined
       : preliminaryFindings(

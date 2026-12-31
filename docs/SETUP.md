@@ -45,7 +45,7 @@ npm run install:desktop
 stackato doctor
 ```
 
-The installer downloads pinned BMAD modules and Python dependencies. It creates a CLI link in `~/.local/bin` and installs [eight Hermes profiles](BMAD.md) for seven team members. Independent code review has its own profile. The desktop installer adds **Stackato** to the application menu and creates a shortcut if a desktop directory exists.
+The installer downloads pinned BMAD modules, Python dependencies and the verified Engram binary on supported Linux systems. [Stackato Memory](MEMORY.md) explains the optional team service, local storage and the additional learning call after new tasks. Open **Memory → Settings** to retry installation or disable learning. It creates a CLI link in `~/.local/bin` and installs [eight Hermes profiles](BMAD.md) for seven team members. Independent code review has its own profile. The desktop installer adds **Stackato** to the application menu and creates a shortcut if a desktop directory exists.
 
 Look for eight profile lines starting with `OK` and `OK Bubblewrap read-only workspace`. On a new account, `unauthenticated` and `WARN No configured provider login detected` are expected until step 4. An empty project list is normal.
 

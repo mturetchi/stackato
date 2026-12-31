@@ -389,7 +389,12 @@ export type QualityStats = {
     rejected: number
   }[]
 }
+export type MemoryActivity = {
+  runs: {card:string;run:number;role:string;ms:number;tokens:number;matched:number;selected:number;stale:number;titles:string[]}[]
+  learning?:{state:string;active?:number;pending?:number;duplicate?:number;skipped?:number;usage?:{input?:number;output?:number}}
+}
 export type Detail = {
+  memory?:MemoryActivity
   deliveryIssue?: string
   mergeReview?: { key: string; run: number; fingerprint: string; next?: 'qa' }
   initialVerification?: Record<string, Receipt>

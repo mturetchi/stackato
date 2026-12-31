@@ -267,6 +267,11 @@ export function AgentTimeline({ detail, inspect }: { detail: Detail; inspect?: (
     )
   return (
     <div className="agent-timeline">
+      {detail.memory?.learning && <div className="box">
+        <strong>Learning · {detail.memory.learning.state}</strong>
+        {detail.memory.learning.state==='completed' && <p>{detail.memory.learning.active} verified · {detail.memory.learning.pending} pending · {detail.memory.learning.duplicate} duplicates · {detail.memory.learning.skipped} excluded</p>}
+        {detail.memory.learning.usage && <small>Input {amount(detail.memory.learning.usage.input)} · Output {amount(detail.memory.learning.usage.output)}</small>}
+      </div>}
       {latest && (
         <div className="handoff-index">
           <button onClick={() => jump(latest)}>
@@ -306,6 +311,11 @@ export function AgentTimeline({ detail, inspect }: { detail: Detail; inspect?: (
                 </p>
               )
             )}
+            {detail.memory?.runs.filter(m=>m.card===card.id && m.run===run?.run).map((m,i)=><details key={i}>
+              <summary>Memory & context · {m.selected} selected · {m.tokens} tokens · {m.ms} ms</summary>
+              <p>{m.matched} matched · {m.stale} outdated or unavailable</p>
+              {m.titles.map((t,j)=><div key={j}>{t}</div>)}
+            </details>)}
             {step.to ? (
               <Handoff step={step} />
             ) : (

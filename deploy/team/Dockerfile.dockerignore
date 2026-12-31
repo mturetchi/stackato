@@ -1,0 +1,8 @@
+**
+!package*.json
+!apps/knowledge-server/**
+!packages/memory/**
+!packages/engram-client/**
+!scripts/*.mjs
+!bmad/hosts.json
+!integrations/engram/manifest.json

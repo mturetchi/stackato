@@ -1,0 +1,35 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set database admin password}
+      APP_PASSWORD: ${APP_PASSWORD:?Set database application password}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ./init.sh:/docker-entrypoint-initdb.d/knowledge.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  knowledge:
+    build:
+      context: ../..
+      dockerfile: deploy/team/Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGUSER: knowledge
+      PGPASSWORD: ${APP_PASSWORD:?}
+      PGDATABASE: knowledge
+      PGHOST: db
+      OIDC_ISSUER: ${OIDC_ISSUER:?}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?}
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE:?}
+      OIDC_SCOPE: ${OIDC_SCOPE:-openid profile groups}
+      PROJECT_GROUPS: ${PROJECT_GROUPS:?}
+    ports:
+      - "127.0.0.1:41870:8080"
+volumes:
+  postgres:

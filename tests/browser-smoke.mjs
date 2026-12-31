@@ -105,8 +105,25 @@ try {
   await page.locator('select[aria-label="Changed file"]').selectOption({ index: 1 })
   await page.locator('.monaco-diff-editor').first().waitFor()
   await page.screenshot({ path: '/tmp/stackato-diff.png' })
+  if (process.env.ENGRAM_TEST_ARCHIVE) {
+    const { install } = await import('../packages/engram-client/index.mjs')
+    await install(false, (await import('node:fs')).readFileSync(process.env.ENGRAM_TEST_ARCHIVE))
+  }
   await button('Memory').click()
   await page.getByText('Project memory', { exact: true }).waitFor()
+  if (process.env.ENGRAM_TEST_ARCHIVE) {
+    await button('New lesson').click()
+    await page.getByPlaceholder('Title', {exact:true}).fill('Payment retries')
+    await page.getByPlaceholder('What should the agent remember?').fill('Each payment needs the same identifier for every retry.')
+    await button('Save for approval').click()
+    const lesson = page.locator('article').filter({hasText:'Payment retries'})
+    await lesson.getByRole('button', {name:'Approve',exact:true}).click()
+    await lesson.getByRole('button', {name:'Invalidate'}).waitFor()
+    if(process.env.STACKATO_MEMORY_SCREEN)await page.screenshot({path:process.env.STACKATO_MEMORY_SCREEN})
+    await lesson.getByRole('button', {name:'Forget'}).click()
+    await button('Forget permanently').click()
+    await lesson.waitFor({state:'detached'})
+  }
   await button('Agents').click()
   await page.getByText('Amelia can run Code Review.', { exact: false }).waitFor()
   await page.locator('.page h3').filter({ hasText: 'The BMad Agent' }).waitFor()

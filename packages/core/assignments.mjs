@@ -21,6 +21,7 @@ export function assign({
   live,
   write,
   options,
+  memoryVersion,
   uiRequest,
   engine,
   previous,
@@ -68,7 +69,7 @@ export function assign({
       : snapshot(id, repo, { ...options, write })
   // The local preview revision is only a launch guard. Intake must see the actual PR head.
   const intent = (target || remediation) && routing ? { ...routing, head: input.head } : routing || undefined
-  const info = { ...input, action, request, cards: {}, intent, uiRequest, remediation, engine }
+  const info = { ...input, memoryVersion, action, request, cards: {}, intent, uiRequest, remediation, engine }
   if (write && input.mode === 'worktree')
     info.pilot = pilot(id, routing?.suggested || action, request, !!remediation?.findings?.length)
   if (remediation?.merge) {

@@ -121,3 +121,10 @@ try {
   rmSync(prepared, { recursive: true, force: true })
 }
 if (!existsSync(launcher)) symlinkSync(target, launcher)
+try {
+  const engram=await import('../packages/engram-client/index.mjs')
+  if (existsSync(join(source,'node_modules','js-tiktoken'))) {
+    if (!engram.settings().installed) await engram.install()
+    console.log('Engram', engram.settings().version)
+  } else console.warn('Install npm dependencies to enable Engram.')
+} catch { console.warn('Engram is unavailable. Retry in Memory settings.') }

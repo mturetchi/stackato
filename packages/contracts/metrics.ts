@@ -28,6 +28,10 @@ export type MetricTask = Result & {
   workflow: string
   write: boolean
   status: string
+  memory?: {
+   calls: {role:string;matched:number;selected:number;stale:number;ms:number;tokens:number;cited:number;mismatches:number;repeat:boolean;rated:number;relevant:number}[]
+   input?:number;output?:number;duplicates:number;reopened:number
+  }
   approved: boolean
   delivered: boolean
   corrections?: number

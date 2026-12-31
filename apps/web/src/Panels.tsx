@@ -1,3 +1,4 @@
+import { Knowledge } from './Knowledge'
 import { StopTasks } from './Stop'
 import { AgentTimeline } from './RunActivity'
 import { QualityPanel, QualityDashboard } from './Quality'
@@ -599,12 +600,14 @@ export function Memory({ id, action }: { id: string; action: Action }) {
     <div className="page">
       <div className="row">
         <h1>Project memory</h1>
-        <Button variant="secondary" onClick={() => apply('onboard')}>
-          <ScanSearch />
-          Scan sources
-        </Button>
       </div>
-      <p>Only approved facts with current sources are shared with agents.</p>
+      <Knowledge key={id} id={id} action={action}/>
+      <details className="mt-5"><summary>Source index and earlier sessions</summary>
+      <p>These source proposals belong to the original memory system.</p>
+      <Button variant="secondary" onClick={() => apply('onboard')}>
+        <ScanSearch />
+        Scan sources
+      </Button>
       {facts.isPending ? (
         <LoaderCircle className="spin" />
       ) : facts.error ? (
@@ -639,6 +642,7 @@ export function Memory({ id, action }: { id: string; action: Action }) {
           </div>
         ))
       )}
+      </details>
       {forget && (
         <Modal title="Forget this fact?" close={() => setForget(undefined)}>
           <p>{forget.note}</p>

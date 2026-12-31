@@ -1,3 +1,4 @@
+import { memoryRoutes } from './memory.ts'
 import { registerNative } from './native.ts'
 import fastify from 'fastify'
 import { registerBenchmark } from '../lab/routes.ts'
@@ -72,6 +73,7 @@ export function app(workspace: Workspace, port = 41768, benchmark?: () => Lab) {
     res.setCookie('stackato', session, { httpOnly: true, sameSite: 'strict', maxAge: lifetime, path: '/api' })
     return { ok: true }
   })
+  memoryRoutes(api)
   api.get('/api/health', async () => {
     const [gateway, agents] = await Promise.all([
       ws.gateway({ action: 'health' }).catch(() => null),

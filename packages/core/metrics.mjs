@@ -4,6 +4,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, basename, join } from 'node:path'
 import { homedir } from 'node:os'
 import { board, readRegistry, roleFor, roles, tasks, profiles } from '../../scripts/core.mjs'
+import {memoryMetrics} from '../context/index.mjs'
 import { sessionMetrics } from './telemetry.mjs'
 
 // No project checkout, transcript, credential, or user prompt is needed here.
@@ -179,6 +180,7 @@ function readTask(project, cards, runs, root, profileRoot, warnings) {
     status,
     start: cards[0].created_at * 1000,
     end: status === 'done' && end ? end * 1000 : null,
+    ...(info.memoryVersion ? {memory:memoryMetrics(info,state)} : {}),
     corrections: Number.isInteger(state.corrections) ? state.corrections : undefined,
     approved,
     delivered: !!state.delivery,

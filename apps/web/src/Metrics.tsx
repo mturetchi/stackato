@@ -640,6 +640,7 @@ export function Metrics({
           </div>
           <section className="metric-panel">
             <TokenSummary usage={s} count={s.runs} />
+            <MemoryMetrics tasks={tasks} role={scope.role} />
             <p className="metric-foot">
               Reasoning, cache reads and cache writes are shown separately from input + output. Select a token
               count in Results for the full breakdown.
@@ -754,5 +755,80 @@ export function Metrics({
         </>
       )}
     </div>
+  )
+}
+
+function MemoryMetrics({ tasks, role }: { tasks: MetricTask[]; role: string }) {
+  const selected = tasks.filter((t) => t.memory)
+  const runs = selected
+    .flatMap((t) => t.memory!.calls)
+    .filter(
+      (r) => !role || r.role === role || (role === 'amelia' && ['developer', 'reviewer'].includes(r.role)),
+    )
+  const calls = runs.length
+  const picked = runs.reduce((n, v) => n + v.selected, 0)
+  const times = runs.map((r) => r.ms).sort((a, b) => a - b)
+  const jobs = selected.filter((t) => t.memory?.output != null && t.memory.input != null)
+  const approvals = selected.filter((t) => t.write && t.end && t.approved)
+  const measured = approvals.filter((t) => t.runs.length && t.runs.every((r) => r.tokens != null))
+  const budget = measured.reduce((n, t) => n + t.runs.reduce((sum, r) => sum + r.tokens!, 0), 0)
+  const metrics = [
+    ['Recall requests', number(calls)],
+    ['Lessons selected', number(picked)],
+    [
+      'Cited in checkpoints',
+      pct(
+        runs.reduce((n, v) => n + v.cited, 0),
+        picked,
+      ),
+    ],
+    ['Stale or unavailable', number(runs.reduce((n, v) => n + v.stale, 0))],
+    ['Context tokens', number(runs.reduce((n, v) => n + v.tokens, 0))],
+    ['P95 retrieval', calls ? number(times[Math.ceil(calls * 0.95) - 1]) + ' ms' : '—'],
+    ['Repeated searches', number(runs.filter((r) => r.repeat).length)],
+    [
+      'Learning tokens',
+      !role && jobs.length ? number(jobs.reduce((n, t) => n + t.memory!.input! + t.memory!.output!, 0)) : '—',
+    ],
+    ['Duplicate suggestions', !role ? number(selected.reduce((n, t) => n + t.memory!.duplicates, 0)) : '—'],
+    ['Reopened findings', number(selected.reduce((n, t) => n + t.memory!.reopened, 0))],
+    ['Correction rounds', number(selected.reduce((n, t) => n + (t.corrections || 0), 0))],
+    [
+      'First-pass approvals',
+      pct(
+        approvals.filter((t) => t.corrections === 0).length,
+        selected.filter((t) => t.write && t.end).length,
+      ),
+    ],
+    [
+      'Precision on rated lessons',
+      pct(
+        runs.reduce((sum, r) => sum + r.relevant, 0),
+        runs.reduce((sum, r) => sum + r.rated, 0),
+      ),
+    ],
+    [
+      'Run tokens per approved fix',
+      !role && measured.length ? number(Math.round(budget / measured.length)) : '—',
+    ],
+    ['Blocked project mismatches', number(runs.reduce((sum, r) => sum + r.mismatches, 0))],
+  ]
+  return (
+    <section className="box my-4">
+      <h3>Memory effectiveness</h3>
+      <p>
+        {selected.length} new tasks · Repeated searches count identical terms by the same role in a task. Rate
+        recalled lessons in Memory → Activity &amp; audit. Cost uses recorded run tokens for fully measured
+        fixes.
+      </p>
+      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 mt-3">
+        {metrics.map(([name, value]) => (
+          <div key={name}>
+            <small>{name}</small>
+            <strong className="block">{value}</strong>
+          </div>
+        ))}
+      </div>
+    </section>
   )
 }

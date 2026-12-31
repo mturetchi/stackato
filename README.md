@@ -103,6 +103,10 @@ The launcher creates dependent cards with the same assigned workspace. An unfini
 
 ### Project knowledge
 
+[Stackato Memory](docs/MEMORY.md) uses local Engram for new conversations. Open **Memory** to inspect sources, manage personal and project lessons, review learning, or configure the optional self-hosted team library. Use `stackato memory lessons example` for the new entries.
+
+The following commands manage the earlier source index.
+
 ```bash
 stackato onboard-project example --local
 stackato memory list example
@@ -113,7 +117,7 @@ stackato memory forget example ENTRY_ID
 
 Review each pending entry against its source before approving it. Discovery indexes the project brief, instructions, documentation, architecture, build definitions and test targets. Its suggested commands are hints. A worker can propose a short English note with a tracked file as its source. Approval and deletion are local operator actions. The source revision, content identity and validation date travel with approved knowledge. When a source changes, its old entry is marked stale and excluded from worker knowledge. Re-run onboarding or propose a replacement. A historical task checks its own pinned revision and actual candidate files.
 
-The optional preferences array in `~/.local/share/stackato/preferences.json` holds non-sensitive English guidance shared by every project. Company memory, automatic profile memory and session search stay disabled. Task checkpoints are durable within one assignment. Session context is temporary, though Hermes retains its own session history.
+For earlier sessions, the optional preferences array in `~/.local/share/stackato/preferences.json` holds non-sensitive English guidance shared by every project. Automatic profile memory and session search stay disabled. Team sharing requires explicit publication. Task checkpoints are durable within one assignment. Session context is temporary, though Hermes retains its own session history.
 
 ### Review evidence
 

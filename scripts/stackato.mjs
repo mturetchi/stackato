@@ -28,6 +28,8 @@ const help = `Stackato · Hermes project agents
   stackato status <project> [card] | dispatch <project> | resume <project> <card>
   stackato path <project> <card> | diff <project> <card> | push <project> <card>
   stackato build|fix-bug|implement-feature <project> "request" [--branch NAME | --in-place | --snapshot] [--push]
+  stackato memory <runtime|install|rollback>
+  stackato memory <lessons|approve|forget|invalidate|timeline> <project> [lesson ID]
   stackato memory <list|show|approve|forget> <project> [entry]
   stackato onboard-project <project> [--local | --hold | --preview]
   stackato resume-task <project> <card> | evidence <project> <card>
@@ -82,7 +84,7 @@ function dispatch(id) {
   else console.log('No new worker started. Check board status and pending handoffs.')
 }
 
-function main() {
+async function main() {
   const {positionals:[action,id,...rest],values:options}=parseArgs({allowPositionals:true, options:{
     'in-place':{type:'boolean'},snapshot:{type:'boolean'},branch:{type:'string'},push:{type:'boolean'},
     'no-dispatch':{type:'boolean'},local:{type:'boolean'},base:{type:'string'},working:{type:'boolean'},nuget:{type:'boolean'},hold:{type:'boolean'},
@@ -98,6 +100,14 @@ function main() {
     return console.log('Registered',id)
   }
   if(action==='memory'){
+    const runtime=await import('../packages/engram-client/index.mjs')
+    if(id==='runtime')return console.log(JSON.stringify(runtime.settings()))
+    if(id==='install'||id==='rollback')return console.log(JSON.stringify(await runtime.install(id==='rollback')))
+    if(id==='lessons'||/^[a-f0-9]{24}$/.test(rest[1]||'')){
+      const m=await import('../packages/memory/store.mjs')
+      m.registered(rest[0])
+      return console.log(JSON.stringify(id==='lessons'?m.list(rest[0]):id==='show'?m.entry(rest[0],rest[1]):await m.act(rest[0],rest[1],id),null,2))
+    }
     if(rest.length!==(id==='list'?1:2)) throw Error('Use memory list PROJECT or memory show|approve|forget PROJECT ENTRY_ID.')
     return console.log(JSON.stringify(memory(id,rest[0],rest[1]),null,2))
   }
@@ -208,7 +218,7 @@ function main() {
   for(const role of [...stages,...(write?['reviewer']:[])])
     if(!profileReady(role)) throw Error('Run the Stackato installer first.')
   if(!options.hold) checkQuota(stages)
-  assign({id,action,request,routing,head,live,write,options})
+  assign({id,action,request,routing,head,live,write,options,memoryVersion:(await import('../packages/engram-client/index.mjs')).enabled()?1:undefined})
   if(!options.hold&&!options['no-dispatch']) dispatch(id)
 }
-try {main()} catch(e) {console.error(e.message);process.exitCode=1}
+try {await main()} catch(e) {console.error(e.message);process.exitCode=1}
